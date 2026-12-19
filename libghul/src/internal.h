@@ -46,6 +46,9 @@ void $libghul_spawn_thread_exit(void);
 /* Calls the program's $ghul_exit_sweep, where it defines one, once. */
 void $libghul_exit_sweep(void);
 
+/* Ends raw mode on a terminal on standard input, if it is on; safe in a signal handler. */
+void $libghul_restore_terminal(void);
+
 /* Writes a message to standard error and ends the process with failure. */
 _Noreturn void $libghul_fail(const char *message);
 

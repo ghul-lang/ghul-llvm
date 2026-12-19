@@ -89,5 +89,6 @@ _Noreturn void $libghul_fail(const char *message) {
         length -= (size_t)written;
     }
 
+    $libghul_restore_terminal();
     _exit(LIBGHUL_FAILURE_STATUS);
 }

@@ -180,7 +180,7 @@ libghul_tests="${tests}/libghul"
 expect_status 0 "builds the libghul tests' support object" \
     "${tool}" --emit=obj "${libghul_tests}/support.ll" -o support.o
 
-for program in output process process-path spawn spawn-missing clone identity-hash-spread memory heap lines flush pending pending-long-line characters collector idle-collection scalars unhandled exit exceptions escaped bigint bigint-churn bigint-negative-exponent files listing null null-wild null-unhandled overflow finalizer sweep sweep-exit sweep-unhandled threads mutex condition static-init thread-overflow; do
+for program in output process process-path spawn spawn-missing clone identity-hash-spread memory heap lines flush pending pending-long-line raw-keys characters collector idle-collection scalars unhandled exit exceptions escaped bigint bigint-churn bigint-negative-exponent files listing null null-wild null-unhandled overflow finalizer sweep sweep-exit sweep-unhandled threads mutex condition static-init thread-overflow; do
     expect_status 0 "links ${program} with libghul" \
         "${tool}" "${libghul_tests}/${program}.ll" support.o -o "${program}"
 done
@@ -265,6 +265,19 @@ check "a 32 MiB line polled for as it arrives is read in under ten seconds" 0 "$
 status=0
 idle="$(sleep 2 | ./pending)" || status=$?
 check "a wait with nothing to read times out with nothing pending" "wp" "${idle}"
+check "reading keys, a key is read without waiting for a line ending" \
+    "tWaWb" "$( (printf 'a'; sleep 0.2; printf 'b'; sleep 1.5) | ./raw-keys)"
+check "reading keys, the end of the input is read after the last key" \
+    "tWaWbWE" "$(printf 'ab' | ./raw-keys)"
+
+# On a terminal, raw mode reads each key as it is typed, without echoing it,
+# and the terminal is back in line mode once the program has exited.
+if command -v script >/dev/null; then
+    check "reading keys from a terminal switches it to raw mode, without echo" \
+        "TWxWy" "$( (sleep 0.5; printf 'x'; sleep 0.2; printf 'y'; sleep 1.5) | script -qec ./raw-keys /dev/null)"
+    check "the terminal is back in line mode with echo once the program exits" \
+        "icanon echo" "$(sleep 0.3 | script -qec './raw-keys >/dev/null; stty -a' /dev/null | grep -o -- '-\?icanon\|-\?echo\b' | tr '\n' ' ' | sed 's/ $//')"
+fi
 check "a timed-out wait is answered as one" 3 "${status}"
 
 status=0

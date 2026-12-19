@@ -12,6 +12,9 @@
 #include <gc.h>
 #include <poll.h>
 #include <pthread.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -190,11 +193,19 @@ static int has_line(void) {
 }
 
 /*
+ * Whether the program reads keys rather than lines: then a single code unit
+ * is enough for a read not to wait, and a terminal on standard input is in
+ * raw mode, without echo or line editing.
+ */
+static int raw;
+
+/*
  * Whether a read would return without waiting for more input: a whole line
- * is decoded, or the input has ended and a read has not yet answered so.
+ * is decoded, or in raw mode any code unit, or the input has ended and a
+ * read has not yet answered so.
  */
 static int ready(void) {
-    return has_line() || (at_end && !end_read);
+    return (raw ? taken < decoded.length : has_line()) || (at_end && !end_read);
 }
 
 /*
@@ -310,6 +321,86 @@ static bool stdin_wait(int32_t timeout_ms) {
     }
 }
 
+/* The terminal's settings before raw mode, restored when it ends. */
+static struct termios saved;
+static volatile sig_atomic_t terminal_raw;
+
+void $libghul_restore_terminal(void) {
+    if (terminal_raw) {
+        tcsetattr(0, TCSANOW, &saved);
+        terminal_raw = 0;
+    }
+}
+
+/* A signal that ends the program ends raw mode first, then acts as it would have. */
+static void end_raw_then_raise(int signal) {
+    $libghul_restore_terminal();
+
+    struct sigaction standard = { .sa_handler = SIG_DFL };
+
+    sigaction(signal, &standard, NULL);
+    raise(signal);
+}
+
+static const int ENDING_SIGNALS[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT };
+
+static void catch_ending_signals(void) {
+    static int caught;
+
+    if (caught) {
+        return;
+    }
+
+    caught = 1;
+
+    for (size_t i = 0; i < sizeof ENDING_SIGNALS / sizeof ENDING_SIGNALS[0]; i++) {
+        struct sigaction before;
+
+        if (sigaction(ENDING_SIGNALS[i], NULL, &before) == 0 && before.sa_handler == SIG_DFL) {
+            struct sigaction handler = { .sa_handler = end_raw_then_raise };
+
+            sigemptyset(&handler.sa_mask);
+            sigaction(ENDING_SIGNALS[i], &handler, NULL);
+        }
+    }
+
+    atexit($libghul_restore_terminal);
+}
+
+static bool stdin_raw(bool on) {
+    raw = on;
+
+    if (!on) {
+        $libghul_restore_terminal();
+        return false;
+    }
+
+    if (terminal_raw) {
+        return true;
+    }
+
+    if (!isatty(0) || tcgetattr(0, &saved) != 0) {
+        return false;
+    }
+
+    struct termios settings = saved;
+
+    settings.c_lflag &= ~(tcflag_t)(ICANON | ECHO | IEXTEN);
+    settings.c_iflag &= ~(tcflag_t)(IXON | ICRNL);
+    settings.c_cc[VMIN] = 1;
+    settings.c_cc[VTIME] = 0;
+
+    catch_ending_signals();
+
+    if (tcsetattr(0, TCSANOW, &settings) != 0) {
+        return false;
+    }
+
+    terminal_raw = 1;
+
+    return true;
+}
+
 #define LOCKED(type, call) \
     pthread_mutex_lock(&lock); \
     type result = call; \
@@ -322,6 +413,7 @@ void *$ghul_host_stdin_read_line(void) { LOCKED(void *, stdin_read_line()) }
 void *$ghul_host_stdin_read_to_end(void) { LOCKED(void *, stdin_read_to_end()) }
 bool $ghul_host_stdin_pending(void) { LOCKED(bool, stdin_pending()) }
 bool $ghul_host_stdin_wait(int32_t timeout_ms) { LOCKED(bool, stdin_wait(timeout_ms)) }
+bool $ghul_host_stdin_raw(bool on) { LOCKED(bool, stdin_raw(on)) }
 
 /*
  * Whether input is waiting to be read: a whole line decoded, the input

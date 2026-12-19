@@ -165,6 +165,8 @@ static const int fatal_signals[] = {SIGSEGV, SIGBUS, SIGFPE, SIGILL};
 static void pass_on(int signal, siginfo_t *info, void *context) {
     struct sigaction *before = &previous[signal];
 
+    $libghul_restore_terminal();
+
     if (before->sa_flags & SA_SIGINFO) {
         before->sa_sigaction(signal, info, context);
     } else if (before->sa_handler == SIG_DFL || before->sa_handler == SIG_IGN) {
