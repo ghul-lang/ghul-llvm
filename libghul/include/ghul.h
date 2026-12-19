@@ -240,6 +240,16 @@ bool $ghul_host_stdin_wait(int32_t timeout_ms);
  */
 bool $ghul_host_stdin_raw(bool on);
 
+/*
+ * Takes over `signal`, one of the system's signal numbers, for the rest of
+ * the program: it no longer does what the system does by default, and each
+ * one that arrives writes a byte, its number, to `descriptor`. The descriptor
+ * should not block, as the byte is written from the signal's handler. A later
+ * call with the same signal replaces the descriptor. False where the signal
+ * cannot be taken over.
+ */
+bool $ghul_host_signal_watch(int32_t signal, int32_t descriptor);
+
 /* Milliseconds since the program started, from a clock that never goes back. */
 double $ghul_host_monotonic_milliseconds(void);
 

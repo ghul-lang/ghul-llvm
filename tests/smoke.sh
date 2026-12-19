@@ -180,7 +180,7 @@ libghul_tests="${tests}/libghul"
 expect_status 0 "builds the libghul tests' support object" \
     "${tool}" --emit=obj "${libghul_tests}/support.ll" -o support.o
 
-for program in output process process-path spawn spawn-missing clone identity-hash-spread memory heap lines flush pending pending-long-line raw-keys characters collector idle-collection scalars unhandled exit exceptions escaped bigint bigint-churn bigint-negative-exponent files listing null null-wild null-unhandled overflow finalizer sweep sweep-exit sweep-unhandled threads mutex condition static-init thread-overflow; do
+for program in output process process-path spawn spawn-missing clone identity-hash-spread memory heap lines flush pending pending-long-line raw-keys signal-watch characters collector idle-collection scalars unhandled exit exceptions escaped bigint bigint-churn bigint-negative-exponent files listing null null-wild null-unhandled overflow finalizer sweep sweep-exit sweep-unhandled threads mutex condition static-init thread-overflow; do
     expect_status 0 "links ${program} with libghul" \
         "${tool}" "${libghul_tests}/${program}.ll" support.o -o "${program}"
 done
@@ -269,6 +269,14 @@ check "reading keys, a key is read without waiting for a line ending" \
     "tWaWb" "$( (printf 'a'; sleep 0.2; printf 'b'; sleep 1.5) | ./raw-keys)"
 check "reading keys, the end of the input is read after the last key" \
     "tWaWbWE" "$(printf 'ab' | ./raw-keys)"
+
+# Two signals sent one after the other each arrive, and neither ends the
+# program.
+check "a signal taken over is reported on its descriptor" \
+    "RSS 0" "$(./signal-watch > signals.out & pid=$!
+        for _ in $(seq 50); do [ -s signals.out ] && break; sleep 0.1; done
+        kill -TERM $pid; sleep 0.3; kill -TERM $pid; wait $pid; status=$?
+        echo "$(cat signals.out) ${status}")"
 
 # On a terminal, raw mode reads each key as it is typed, without echoing it,
 # and the terminal is back in line mode once the program has exited.
