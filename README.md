@@ -381,6 +381,7 @@ A host operation's C signature follows from its declaration:
 | `host.stdin_pending` | `bool (void)` | whether a read would not wait: a whole line is there (one code unit while reading keys), or the end is there and not yet read. Never waits |
 | `host.stdin_wait` | `bool (int32_t)` | waits up to that many milliseconds (zero or less: indefinitely) for what `stdin_pending` answers; true at the end of the input every time |
 | `host.stdin_raw` | `bool (bool)` | switches to reading keys (true) or lines (false); reading keys puts a terminal on standard input into raw mode, without echo or line editing, until it is switched back or the program ends, however it ends. Answers whether a terminal was switched |
+| `host.signal_watch` | `bool (int32_t signal, int32_t descriptor)` | takes over the signal with that number for the rest of the program: each one that arrives writes its number as a byte to the descriptor, which should not block, instead of doing what the system does by default. False where the signal cannot be taken over |
 | `host.monotonic_milliseconds` | `double (void)` | since the program started |
 | `host.working_set_bytes` | `double (void)` | the resident set, read from `/proc/self/statm`; 0 where it cannot be read |
 | `host.heap_bytes` | `double (bool)` | the bytes in use on the collected heap, after a full collection where the argument is true |
