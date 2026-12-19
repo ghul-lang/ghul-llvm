@@ -61,7 +61,8 @@ _Noreturn void $ghul_throw(void *exception) {
         siglongjmp(*(sigjmp_buf *)$libghul_unhandled_jump, 1);
     }
 
-    /* _exit skips atexit, so the sweep is called here. */
+    /* _exit skips atexit, so the sweep and the terminal are seen to here. */
+    $libghul_restore_terminal();
     $libghul_exit_sweep();
     $libghul_flush_output();
 

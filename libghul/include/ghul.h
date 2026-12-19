@@ -231,6 +231,15 @@ void *$ghul_host_stdin_read_to_end(void);
 bool $ghul_host_stdin_pending(void);
 bool $ghul_host_stdin_wait(int32_t timeout_ms);
 
+/*
+ * Switches standard input between lines and keys. Reading keys, pending and
+ * wait need only one code unit rather than a whole line, and a terminal on
+ * standard input is put into raw mode: no echo, no line editing, Enter read
+ * as \r. Answers whether a terminal was switched. Raw mode ends when this is
+ * called with false, when the program exits, and on a signal that ends it.
+ */
+bool $ghul_host_stdin_raw(bool on);
+
 /* Milliseconds since the program started, from a clock that never goes back. */
 double $ghul_host_monotonic_milliseconds(void);
 
