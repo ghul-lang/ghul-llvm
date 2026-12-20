@@ -69,6 +69,7 @@ add_executable(ghul-llvm
     src/compile.cpp
     src/libraries.cpp
     src/link.cpp
+    src/localise.cpp
     src/main.cpp
     src/options.cpp
     src/polly.cpp

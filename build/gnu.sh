@@ -24,12 +24,13 @@ gnu_triple="${TRIPLE/-musl/-gnu}"
 gnu_sysroot="${cache}/sysroot-${gnu_triple}-$(cat "${root}/build/versions.sh" "${root}/build/gnu.sh" | sha256sum | cut -c1-12)"
 target="${out}/lib/${gnu_triple}"
 
-# Code for a fixed load address, as ghul-llvm generates a dynamically linked
-# program's own code, with unwind tables so an exception can be thrown
-# through every frame.
+# Code for an executable loaded at any address, which a C compiler makes of an
+# object with the runtime in it (--emit=whole-obj); a dynamically linked
+# program, which is loaded at a fixed one, can use it too. With unwind tables,
+# so an exception can be thrown through every frame.
 common_flags=(
     -O2
-    -fno-pie
+    -fPIE
     -fno-stack-protector
     -U_FORTIFY_SOURCE
     -ffunction-sections

@@ -66,6 +66,11 @@ jobs:
         path: .cache/downloads
         key: downloads-${{ hashFiles('build/versions.sh') }}
 
+    # The smoke test links an object with the runtime in it with each C
+    # compiler it finds.
+    - name: Install clang
+      run: command -v clang || (sudo apt-get update && sudo apt-get install -y --no-install-recommends clang)
+
     # Builds in the container build/Dockerfile describes, packs the release
     # archive, and runs the smoke test against the archive as unpacked.
     - name: Build, pack and smoke test

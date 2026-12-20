@@ -1,6 +1,7 @@
 #include "link.h"
 
 #include "libraries.h"
+#include "localise.h"
 
 #include "lld/Common/Driver.h"
 #include "llvm/Support/FileSystem.h"
@@ -340,6 +341,52 @@ bool link_dynamic(const Options &options, llvm::StringRef object, const char *ar
     args.push_back(in_sysroot("ghul.ld"));
 
     return run_lld(options, args);
+}
+
+bool link_whole_object(const Options &options, llvm::StringRef object, llvm::ArrayRef<std::string> exports,
+                       const char *argv0) {
+    std::string sysroot = options.sysroot ? *options.sysroot : default_sysroot(argv0, true);
+
+    const char *runtime[] = {"libghul.a",      "libtommath.a", "libgc-parallel.a",
+                             "libbacktrace.a", "libunwind.a",  "libclang_rt.builtins.a"};
+
+    if (!check_sysroot(sysroot, runtime)) {
+        return false;
+    }
+
+    std::string object_path;
+
+    if (!write_object(options, object, object_path)) {
+        return false;
+    }
+
+    TemporaryFile object_file(object_path, options.keep);
+
+    // What the program doesn't define and the runtime does is taken from the
+    // runtime's archives, and what is left is the C library's, which the C
+    // compiler's own link supplies. The unwinder's COMDAT groups are resolved
+    // here, so a C++ program with its own copy of one doesn't replace it.
+    std::vector<std::string> args = {
+        "ld.lld", "-r", "--force-group-allocation", "-o", options.output, object_path,
+    };
+
+    for (const auto &input : options.link_inputs) {
+        args.push_back(input);
+    }
+
+    for (const auto &path : options.library_paths) {
+        args.push_back("-L" + path);
+    }
+
+    args.push_back("--start-group");
+
+    for (const char *file : runtime) {
+        args.push_back(in_directory(sysroot, file));
+    }
+
+    args.push_back("--end-group");
+
+    return run_lld(options, args) && localise_symbols(options.output, exports);
 }
 
 bool link_cell(const Options &options, llvm::StringRef object) {

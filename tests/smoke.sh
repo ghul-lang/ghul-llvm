@@ -514,6 +514,54 @@ for link in static dynamic; do
     done
 done
 
+# An object with the runtime in it, linked by each C compiler the machine has.
+for level in 0 2; do
+    expect_status 0 "builds an object with the runtime in it (-O${level})" \
+        "${tool}" "-O${level}" --emit=whole-obj "${tests}/whole-object.ll" -o whole-object.o
+
+    for compiler in cc clang g++; do
+        if ! command -v "${compiler}" >/dev/null; then
+            echo "skipped: no ${compiler} here"
+            continue
+        fi
+
+        source=("${tests}/whole-object.c")
+        [ "${compiler}" = g++ ] && source=(-x c++ "${source[0]}" -x none)
+
+        for mode in "" -no-pie "-static -Wl,--eh-frame-hdr"; do
+            described="${compiler}${mode:+ ${mode}} (-O${level})"
+
+            # shellcheck disable=SC2086 # the mode is several options
+            expect_status 0 "${described} links the object" \
+                "${compiler}" ${mode} "${source[@]}" whole-object.o -o whole-object
+            check "${described}: says nothing about the object" "" "$(cat "${scratch}/stderr")"
+
+            status=0
+            timeout 60 ./whole-object >whole-object.out 2>&1 || status=$?
+            check "${described}: calls from any thread answer, throw and catch" \
+                "0 0 wrong" "${status} $(cat whole-object.out)"
+        done
+    done
+done
+
+check "the object's functions are all that can be seen outside it" \
+    '$ghul_only_one_object_per_program catches churn reads' \
+    "$(nm -g --defined-only whole-object.o | awk '{print $3}' | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+
+sed 's/@\(churn\|catches\|reads\)(/@other_\1(/' "${tests}/whole-object.ll" >other-object.ll
+expect_status 0 "builds a second object" "${tool}" --emit=whole-obj other-object.ll -o other-object.o
+expect_status 1 "two objects in one program fail to link" \
+    cc "${tests}/whole-object.c" whole-object.o other-object.o -o two-objects
+grep -q 'ghul_only_one_object_per_program' "${scratch}/stderr" && pass "says only one object can be linked" || fail "does not say only one object can be linked"
+
+printf 'define void @$ghul_exit_sweep() {\n  ret void\n}\n' >none.ll
+expect_status 1 "refuses a program with nothing for C to call" "${tool}" --emit=whole-obj none.ll -o none.o
+sed 's/@$ghul_make_string(/@$test_make_string(/' "${tests}/whole-object.ll" >incomplete.ll
+expect_status 1 "refuses a program without what the runtime calls in it" "${tool}" --emit=whole-obj incomplete.ll -o incomplete.o
+check "says what is missing" 'ghul-llvm: undefined symbol: $ghul_make_string' "$(cat "${scratch}/stderr")"
+expect_status 2 "refuses a library with --emit=whole-obj" \
+    "${tool}" --emit=whole-obj "${tests}/whole-object.ll" -lz -o none.o
+
 status=0
 sh -c './thread-overflow 2>thread-overflow.err; exit $?' 2>/dev/null || status=$?
 check "a thread's stack running out ends the process with the signal" 139 "${status}"
