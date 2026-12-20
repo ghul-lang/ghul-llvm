@@ -46,7 +46,7 @@ extern const int32_t $ghul_abi_4;
 /*
  * The program's entry point. Its result is the process's exit status.
  * libghul has initialised the collector and kept the command-line arguments
- * before calling it.
+ * before calling it. A program whose main is in C defines none.
  */
 int32_t $ghul_entry(void);
 
@@ -153,6 +153,29 @@ void $ghul_register_finalizer(void *object, void (*finalizer)(void *object));
  * throws, the guard goes back to 0, so a later use runs it again.
  */
 void $ghul_static_init(int32_t *flag, void (*initialise)(void));
+
+/*
+ * A program with a $ghul_entry refers to this, so that linking it with a main
+ * in C is an error. Otherwise C's main takes the place of libghul's, and
+ * nothing calls $ghul_entry.
+ */
+extern const char $ghul_own_main;
+
+/* --- Calls from foreign code ------------------------------------------- */
+
+/*
+ * A function the program defines for foreign code to call by name calls
+ * $ghul_foreign_enter before it runs any of the program's code, and passes
+ * what that answers to $ghul_foreign_leave as it returns. In between, the
+ * calling thread can allocate and is scanned by the collector, whoever started
+ * it. Calls nest. No exception may pass out of such a function.
+ *
+ * A program that refers to $ghul_foreign_enter may have its main in C, and
+ * then defines no $ghul_entry. The runtime starts before main, with no
+ * command-line arguments.
+ */
+int32_t $ghul_foreign_enter(void);
+void $ghul_foreign_leave(int32_t entered);
 
 /* --- Exceptions --------------------------------------------------------- */
 

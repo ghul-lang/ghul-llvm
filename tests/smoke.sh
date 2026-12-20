@@ -482,6 +482,38 @@ check "a static initialiser runs once, and every thread sees what it stored" \
 check "one that throws runs again on the next use" \
     "$(printf 'ran once\ncaught\nran again')" "$(tail -n 3 static-init.out)"
 
+# Functions foreign code calls by name, with main in foreign code and with the
+# program's own entry: on the main thread and on threads ghūl did not start,
+# which block every signal, while the collector runs.
+for object in foreign foreign-caller; do
+    expect_status 0 "builds ${object}" "${tool}" --emit=obj "${libghul_tests}/${object}.ll" -o "${object}.o"
+done
+
+expect_status 0 "builds foreign-main" "${tool}" --emit=obj "${libghul_tests}/foreign-main.ll" -o foreign-main.o
+expect_status 1 "refuses an entry of the program's own beside a main in foreign code" \
+    "${tool}" "${libghul_tests}/foreign-entry.ll" foreign-main.o foreign.o foreign-caller.o support.o -o two-mains
+grep -q "duplicate symbol: main" "${scratch}/stderr" && pass "says main is defined twice" || fail "does not say main is defined twice"
+
+for link in static dynamic; do
+    for program in foreign-main foreign-entry; do
+        linking=()
+        [ "${link}" = dynamic ] && linking=(--dynamic)
+
+        expect_status 0 "links ${program} with foreign code (${link})" \
+            "${tool}" "${linking[@]}" "${libghul_tests}/${program}.ll" foreign.o foreign-caller.o support.o -o "${program}"
+
+        status=0
+        timeout 60 "./${program}" >foreign.out 2>foreign.err || status=$?
+        check "${program} (${link}): calls from any thread answer, and the exit sweep runs" \
+            "0 swept" "${status} $(cat foreign.out foreign.err)"
+
+        status=0
+        timeout 60 "./${program}" leave >foreign.out 2>foreign.err || status=$?
+        check "${program} (${link}): a thread ghūl did not start can end the program" \
+            "5 swept" "${status} $(cat foreign.out foreign.err)"
+    done
+done
+
 status=0
 sh -c './thread-overflow 2>thread-overflow.err; exit $?' 2>/dev/null || status=$?
 check "a thread's stack running out ends the process with the signal" 139 "${status}"

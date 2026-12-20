@@ -49,6 +49,10 @@ fi
 # (libgc-parallel.a), which every program links: it was no slower than the
 # single-threaded build on any program measured, and faster on large heaps.
 # Without the Java and C++ support the library also offers.
+#
+# The collector's headers define HAVE_CLOCK_GETTIME for glibc but not for musl.
+# Without it, a collection that stops other threads sleeps for 3 ms at a time
+# until they have stopped, rather than waking as they do.
 archive="$(fetch "${BDWGC_URL}" "${BDWGC_SHA256}")"
 build="${work}/gc-${BDWGC_VERSION}"
 staging="${work}/gc-${BDWGC_VERSION}-install"
@@ -66,7 +70,7 @@ build_collector() {
 
     (
         cd "${build}"
-        CC="${musl_prefix}/bin/musl-gcc" CFLAGS="-O2 -fno-pie" LDFLAGS="-static -no-pie" ./configure \
+        CC="${musl_prefix}/bin/musl-gcc" CFLAGS="-O2 -fno-pie -DHAVE_CLOCK_GETTIME" LDFLAGS="-static -no-pie" ./configure \
             --prefix="${prefix}" \
             --disable-shared \
             --enable-static \

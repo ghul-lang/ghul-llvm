@@ -36,9 +36,6 @@ int64_t $ghul_host_thread_id(void) {
 }
 
 void $libghul_arguments_init(int argc, char **argv) {
-    /* Called once, by main, on the main thread. */
-    $libghul_thread_id = 1;
-
     /* The program's own name is not one of its arguments. */
     argument_count = argc > 0 ? argc - 1 : 0;
     arguments = argc > 0 ? argv + 1 : argv;

@@ -222,6 +222,7 @@ int main(int argc, char **argv) {
     $libghul_fault_init();
     $libghul_output_init();
     $libghul_clock_init();
+    $libghul_thread_id = 1;
     /* The entry before the first argument stands for the program name. */
     $libghul_arguments_init(argc - first_argument + 1, argv + first_argument - 1);
     $libghul_environment_init(environ);

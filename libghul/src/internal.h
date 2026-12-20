@@ -8,7 +8,11 @@
 /* .NET's exit status when a program ends abnormally: 128 + SIGABRT. */
 #define LIBGHUL_FAILURE_STATUS 134
 
-/* Called once, by main, before the program runs. */
+/* Starts the collector and the rest of the runtime on the main thread, the
+ * first time it is called. */
+void $libghul_start(void);
+
+/* Called as the runtime starts; the arguments by main, where it is ghūl's. */
 void $libghul_arguments_init(int argc, char **argv);
 void $libghul_environment_init(char **environ);
 void $libghul_clock_init(void);
