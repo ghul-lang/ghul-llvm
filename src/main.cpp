@@ -54,13 +54,18 @@ int main(int argc, char **argv) {
     GHUL_LLVM_INITIALIZE(AsmPrinter)();
 
     llvm::SmallVector<char, 0> object;
+    std::vector<std::string> exports;
 
-    if (!ghul_llvm::compile(options, object)) {
+    if (!ghul_llvm::compile(options, object, exports)) {
         return 1;
     }
 
     if (options.emit == ghul_llvm::Emit::Cell) {
         return ghul_llvm::link_cell(options, llvm::StringRef(object.data(), object.size())) ? 0 : 1;
+    }
+
+    if (options.emit == ghul_llvm::Emit::WholeObject) {
+        return ghul_llvm::link_whole_object(options, llvm::StringRef(object.data(), object.size()), exports, argv[0]) ? 0 : 1;
     }
 
     if (options.emit != ghul_llvm::Emit::Executable) {

@@ -39,7 +39,9 @@ constexpr const char *usage_text =
     "                        the default one for the optimisation level\n"
     "  --emit=<kind>         stop after producing <kind>: exe (the default),\n"
     "                        obj, asm, bc, ll or cell (a shared object for a\n"
-    "                        glibc host to dlopen, see README.md)\n"
+    "                        glibc host to dlopen, see README.md) or whole-obj (an\n"
+    "                        object with the runtime in it, for a C compiler\n"
+    "                        to link, see README.md)\n"
     "  --keep                keep the optimised bitcode and the object beside\n"
     "                        the executable, as <output>.bc and <output>.o\n"
     "  --cpu=<cpu>           the CPU to generate code for (default: " GHUL_LLVM_CPU ")\n"
@@ -77,6 +79,7 @@ bool ends_with(std::string_view text, std::string_view suffix) {
 std::optional<Emit> parse_emit(std::string_view kind) {
     if (kind == "exe") return Emit::Executable;
     if (kind == "cell") return Emit::Cell;
+    if (kind == "whole-obj") return Emit::WholeObject;
     if (kind == "obj") return Emit::Object;
     if (kind == "asm") return Emit::Assembly;
     if (kind == "bc") return Emit::Bitcode;
@@ -147,7 +150,7 @@ Parsed parse_options(int argc, char **argv) {
             if (!emit) {
                 parsed.exit_status =
                     usage_error("unknown output kind '" + std::string(arg.substr(7)) +
-                                "': expected exe, obj, asm, bc, ll or cell");
+                                "': expected exe, obj, asm, bc, ll, cell or whole-obj");
                 return parsed;
             }
 
@@ -214,7 +217,13 @@ Parsed parse_options(int argc, char **argv) {
         return parsed;
     }
 
-    if (options.emit != Emit::Executable &&
+    if (options.emit == Emit::WholeObject && !options.libraries.empty()) {
+        parsed.exit_status =
+            usage_error("a library is named where the object is linked, not with --emit=whole-obj");
+        return parsed;
+    }
+
+    if (options.emit != Emit::Executable && options.emit != Emit::WholeObject &&
         (!options.link_inputs.empty() || !options.libraries.empty())) {
         parsed.exit_status =
             usage_error("objects, archives and libraries are only used when linking an executable");

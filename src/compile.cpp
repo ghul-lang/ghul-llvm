@@ -27,6 +27,9 @@ namespace ghul_llvm {
 
 namespace {
 
+// Defined by every whole object, so a program can hold only one.
+constexpr char WHOLE_OBJECT_MARKER[] = "$ghul_only_one_object_per_program";
+
 bool fail(const llvm::Twine &message) {
     llvm::errs() << "ghul-llvm: " << message << "\n";
     return false;
@@ -88,13 +91,13 @@ llvm::CodeGenOptLevel codegen_level(unsigned level) {
     }
 }
 
-// A cell runs inside a glibc host, and a dynamically linked program against
-// the system's glibc, so their code is generated for the same machine under
-// the gnu environment.
+// A cell runs inside a glibc host, a whole object is linked by the system's C
+// compiler, and a dynamically linked program runs against the system's glibc,
+// so their code is generated for the same machine under the gnu environment.
 std::string target_triple(const Options &options) {
     std::string triple = GHUL_LLVM_TRIPLE;
 
-    if (options.emit == Emit::Cell || options.dynamic) {
+    if (options.emit == Emit::Cell || options.emit == Emit::WholeObject || options.dynamic) {
         const std::string musl = "-musl";
         triple.replace(triple.rfind(musl), musl.size(), "-gnu");
     }
@@ -123,9 +126,10 @@ std::unique_ptr<llvm::TargetMachine> target_machine(const Options &options) {
     // where it can be, into the read it guards: the read is left to fault,
     // and the fault map records where the test would have branched to.
     // libghul resumes there when the read faults.
-    // A cell's fault map is not one libghul in the host knows of, so a cell
-    // keeps its explicit null tests.
-    if (options.emit != Emit::Cell) {
+    // A cell's fault map is not one libghul in the host knows of, and a C
+    // compiler's link doesn't bound one with the symbols libghul finds it by,
+    // so a cell and a whole object keep their explicit null tests.
+    if (options.emit != Emit::Cell && options.emit != Emit::WholeObject) {
         enable_implicit_null_checks();
     }
 
@@ -134,10 +138,12 @@ std::unique_ptr<llvm::TargetMachine> target_machine(const Options &options) {
     // map holds absolute addresses, which a position independent executable
     // would need relocated at load time in a read-only section. A cell is loaded
     // wherever the host puts it and binds its external names to the host's
-    // and to other cells', so its code is position independent.
+    // and to other cells', so its code is position independent. So is a whole
+    // object's, since most C compilers link a position independent executable
+    // unless told not to.
     return std::unique_ptr<llvm::TargetMachine>(target->createTargetMachine(
         triple, options.cpu, "", target_options,
-        options.emit == Emit::Cell ? llvm::Reloc::PIC_ : llvm::Reloc::Static, std::nullopt, codegen_level(options.optimisation)));
+        options.emit == Emit::Cell || options.emit == Emit::WholeObject ? llvm::Reloc::PIC_ : llvm::Reloc::Static, std::nullopt, codegen_level(options.optimisation)));
 }
 
 // Gives the module the triple and data layout this build generates code
@@ -147,11 +153,12 @@ bool set_target(const Options &options, llvm::Module &module, llvm::TargetMachin
     const llvm::Triple &ours = machine.getTargetTriple();
     const llvm::Triple &theirs = module.getTargetTriple();
 
-    // A cell, or a dynamically linked program, may be written for the musl
+    // A cell, a whole object or a dynamically linked program may be written for the musl
     // triple the compiler names: only the machine matters, since the libc is
     // the system's.
-    bool same = options.emit == Emit::Cell || options.dynamic ? theirs.getArch() == ours.getArch()
-                                                              : theirs.normalize() == ours.normalize();
+    bool same = options.emit == Emit::Cell || options.emit == Emit::WholeObject || options.dynamic
+                    ? theirs.getArch() == ours.getArch()
+                    : theirs.normalize() == ours.normalize();
 
     if (!theirs.str().empty() && !same) {
         return fail(module.getModuleIdentifier() + " is for " + theirs.str() +
@@ -225,7 +232,7 @@ bool generate(llvm::Module &module, llvm::TargetMachine &machine, llvm::CodeGenF
 
 } // namespace
 
-bool compile(const Options &options, llvm::SmallVectorImpl<char> &object) {
+bool compile(const Options &options, llvm::SmallVectorImpl<char> &object, std::vector<std::string> &exports) {
     llvm::LLVMContext context;
     llvm::SMDiagnostic diagnostic;
 
@@ -247,6 +254,31 @@ bool compile(const Options &options, llvm::SmallVectorImpl<char> &object) {
     // tables are data beside the code and change no instruction.
     if (options.emit == Emit::Cell) {
         module->setPICLevel(llvm::PICLevel::BigPIC);
+    }
+
+    if (options.emit == Emit::WholeObject) {
+        module->setPICLevel(llvm::PICLevel::BigPIC);
+        module->setPIELevel(llvm::PIELevel::Large);
+
+        // What C can call: the program's names that are not the ones ghūl
+        // keeps to itself, each of which has a `$` in it.
+        for (const llvm::Function &function : *module) {
+            if (!function.isDeclaration() && function.hasExternalLinkage() && !function.getName().contains('$')) {
+                exports.push_back(function.getName().str());
+            }
+        }
+
+        if (exports.empty()) {
+            return fail(options.input + " has no function for C to call");
+        }
+
+        // Two runtimes cannot share a program: their collectors would use the
+        // same signals. Each object defines this, so linking two is an error
+        // that says why.
+        auto *type = llvm::Type::getInt8Ty(context);
+        new llvm::GlobalVariable(*module, type, true, llvm::GlobalValue::ExternalLinkage,
+                                 llvm::ConstantInt::get(type, 0), WHOLE_OBJECT_MARKER);
+        exports.push_back(WHOLE_OBJECT_MARKER);
     }
 
     if (module->getUwtable() == llvm::UWTableKind::None) {
@@ -285,6 +317,7 @@ bool compile(const Options &options, llvm::SmallVectorImpl<char> &object) {
     }
 
     case Emit::Cell:
+    case Emit::WholeObject:
         return generate(*module, *machine, llvm::CodeGenFileType::ObjectFile, object);
 
     case Emit::Object:

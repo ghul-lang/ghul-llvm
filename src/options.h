@@ -9,12 +9,13 @@ namespace ghul_llvm {
 // What a run is asked to produce. Each stops the pipeline at a later point
 // than the one before it.
 enum class Emit {
-    IR,         // optimised IR, as text
-    Bitcode,    // optimised IR, as bitcode
-    Assembly,   // target assembly
-    Object,     // an object file
-    Executable, // a linked, statically linked executable
-    Cell,       // a position independent shared object a host loads with dlopen
+    IR,          // optimised IR, as text
+    Bitcode,     // optimised IR, as bitcode
+    Assembly,    // target assembly
+    Object,      // an object file
+    Executable,  // a linked, statically linked executable
+    Cell,        // a position independent shared object a host loads with dlopen
+    WholeObject, // an object file with the runtime in it, for a C compiler to link
 };
 
 struct Options {

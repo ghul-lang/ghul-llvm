@@ -13,7 +13,7 @@ used, and `.github/claude-review.md` for what to be careful of.
 
 - `src/` — the tool. `options.cpp` parses the command line; `compile.cpp`
   reads, verifies, optimises and generates code; `link.cpp` drives LLD as a
-  library; `main.cpp` ties them together. `polly.cpp` is a stub explained in
+  library; `localise.cpp` hides a whole object's symbols with LLVM's objcopy library; `main.cpp` ties them together. `polly.cpp` is a stub explained in
   its own comment.
 - `libghul/` — libghul (`libghul.a`), ghūl's native support library: C,
   built with musl-gcc.

@@ -32,7 +32,7 @@ and shared libraries instead (below).
 | `-o <file>` | where to write the output |
 | `-O0` ... `-O3` | optimisation level; `-O2` by default |
 | `--passes=<pipeline>` | a new pass manager pipeline to run instead of the default, such as `function(mem2reg,instcombine)` |
-| `--emit=<kind>` | stop early: `obj`, `asm`, `bc` or `ll` rather than `exe`; or `cell`, a shared object for the cell host (below) |
+| `--emit=<kind>` | stop early: `obj`, `asm`, `bc` or `ll` rather than `exe`; or `cell`, a shared object for the cell host, or `whole-obj`, an object for a C compiler to link (both below) |
 | `--keep` | keep the optimised bitcode and the object, as `<output>.bc` and `<output>.o` |
 | `--cpu=<cpu>` | the CPU to generate code for; `x86-64-v3` (AVX2, 2013 and later) by default |
 | `-L <dir>`, `-l <name>` | where to look for libraries, and which to link (`lib<name>.a`, or with `--dynamic` the shared library `lib<name>.so`) |
@@ -103,6 +103,43 @@ and a program built this way needs glibc 2.35 or later, the build
 environment's, and the libraries it was linked against. It runs on machines
 like the one it was built on, where a statically linked program runs anywhere.
 A dynamically linked program has the same collector, built against glibc.
+
+## Objects for a C compiler
+
+`--emit=whole-obj` writes one relocatable object that holds the program, the
+objects and archives named on the command line, and the whole C runtime of a
+`--dynamic` link: libghul, the collector, the unwinder and the rest. A C
+compiler links it like any other object:
+
+```sh
+ghul-llvm --emit=whole-obj query.ll -o query.o
+cc main.c query.o
+```
+
+- **What C can call** is every function the program defines with external
+  linkage and no `$` in its name. Nothing else the object defines can be seen
+  outside it, so its unwinder and its `memcpy` don't replace the C program's. A
+  program with no such function is refused, and so is one that leaves a name
+  with a `$` in it undefined, which no C compiler's link could supply. Each
+  function makes its own call to `$ghul_foreign_enter`; see "Calls from foreign
+  code".
+- **The C library** is the C compiler's to link, and has to be glibc 2.35 or
+  later. A program that uses libghul's `math` operations needs `-lm` too.
+- **The code is position independent**, for an executable: the object links
+  with `-no-pie` or without, but not into a shared library.
+- **With `-static`,** pass `-Wl,--eh-frame-hdr` as well: GCC leaves the index
+  the unwinder finds a function by out of a static executable, and an exception
+  then ends the program instead of being caught.
+- **One to a program.** Two would each have a collector, which use the same
+  signals. Both define `$ghul_only_one_object_per_program`, so linking them
+  together is an error that names it.
+- **Null tests stay explicit**, as a cell's do, since nothing in the C
+  compiler's link would bound the fault map.
+- **Size.** The object holds the whole of libghul, and `cc` leaves nothing out
+  unless told to: passing `-Wl,--gc-sections` takes a quarter off the program.
+
+`-l` is refused: a library the program uses is named where the object is
+linked.
 
 ## Releases
 
