@@ -139,19 +139,15 @@ for source in "${root}"/libghul/src/*.c; do
     # A cell starts no threads, and the host's collector is single-threaded;
     # static_init.c, which every cell calls, and sync.c, whose per-thread
     # slot, mutexes and condition variables the core library uses whether or
-    # not a program starts threads, are built.
-    if [ "$(basename "${source}")" = thread.c ]; then
-        continue
-    fi
+    # not a program starts threads, are built. The host has its own main, and
+    # foreign code calls nothing in a cell by name.
+    case "$(basename "${source}")" in
+    thread.c | main.c | foreign.c) continue ;;
+    esac
 
     object="${build}/$(basename "${source}" .c).o"
-    extra=()
 
-    if [ "$(basename "${source}")" = entry.c ]; then
-        extra=(-Dmain=ghul_standalone_main)
-    fi
-
-    gcc "${flags[@]}" "${extra[@]}" -c "${source}" -o "${object}"
+    gcc "${flags[@]}" -c "${source}" -o "${object}"
     objects+=("${object}")
 done
 

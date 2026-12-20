@@ -1,4 +1,4 @@
-/* main, which starts the collector and the program, and leaving. */
+/* Starting the runtime, and leaving. main itself is in main.c. */
 
 #include "internal.h"
 
@@ -17,6 +17,10 @@ const int32_t $ghul_abi_4 = GHUL_ABI_VERSION;
    or closed as the program ends; absent from one that keeps none. */
 extern void $ghul_exit_sweep(void) __attribute__((weak));
 
+/* Defined in a program with functions that foreign code calls by name. */
+extern int32_t $ghul_foreign_enter(void) __attribute__((weak));
+extern void $ghul_foreign_leave(int32_t entered) __attribute__((weak));
+
 void $libghul_exit_sweep(void) {
     static atomic_int swept;
 
@@ -26,7 +30,14 @@ void $libghul_exit_sweep(void) {
         return;
     }
 
+    /* Foreign code can end the program on a thread of its own. */
+    int32_t entered = $ghul_foreign_enter ? $ghul_foreign_enter() : 0;
+
     $ghul_exit_sweep();
+
+    if (entered) {
+        $ghul_foreign_leave(entered);
+    }
 }
 
 /* Defined only by the collector built with marker threads, and declared by
@@ -36,9 +47,7 @@ extern void GC_set_markers_count(unsigned markers) __attribute__((weak));
 /*
  * Under the collector built with marker threads, at most four markers unless
  * GC_MARKERS says otherwise: more than four gained little on the heaps
- * measured, and each costs a thread. The threads start here rather than at
- * the program's first pthread_create, which a ghūl program never calls.
- * Under the single-threaded collector, starting them does nothing.
+ * measured, and each costs a thread.
  */
 static void start_collector(void) {
     if (GC_set_markers_count && !getenv("GC_MARKERS")) {
@@ -48,16 +57,25 @@ static void start_collector(void) {
     }
 
     GC_INIT();
-    GC_start_mark_threads();
 }
 
-int main(int argc, char **argv) {
+void $libghul_start(void) {
+    static bool started;
+
+    if (started) {
+        return;
+    }
+
+    started = true;
+
     start_collector();
+
+    /* This is the main thread. */
+    $libghul_thread_id = 1;
 
     $libghul_fault_init();
     $libghul_output_init();
     $libghul_clock_init();
-    $libghul_arguments_init(argc, argv);
     $libghul_environment_init(environ);
 
     /* A program that ends by calling exit still has its output written, after
@@ -65,8 +83,6 @@ int main(int argc, char **argv) {
        in the reverse of this order. */
     atexit($libghul_flush_output);
     atexit($libghul_exit_sweep);
-
-    return $ghul_entry();
 }
 
 _Noreturn void $libghul_fail(const char *message) {

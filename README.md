@@ -201,7 +201,7 @@ string objects when libghul asks.
 
 | symbol | |
 |---|---|
-| `int32_t $ghul_entry(void)` | the program's entry; its result is the exit status. An entry that takes `string[]` is wrapped by one that builds the array through `$ghul_host_argument` |
+| `int32_t $ghul_entry(void)` | the program's entry; its result is the exit status. A program whose `main` is in C defines none. An entry that takes `string[]` is wrapped by one that builds the array through `$ghul_host_argument` |
 | `void *$ghul_make_string(const uint16_t *chars, int32_t length)` | builds one of the program's strings; the code units are valid only during the call |
 | `void *$ghul_make_bytes(const uint8_t *bytes, int32_t length)` | builds one of the program's `ubyte[]` arrays; the bytes are valid only during the call |
 | `void $ghul_report_unhandled(void *exception)` | writes `Unhandled exception. <Type>: <message>` and a newline to stream 2 through `$ghul_host_write`; needed by a program that throws |
@@ -213,7 +213,10 @@ string objects when libghul asks.
 
 - `main`, which starts the collector, keeps the arguments and environment,
   calls `$ghul_entry` and returns its result. Standard output is flushed on
-  every way out: returning, `exit`, and an unhandled exception.
+  every way out: returning, `exit`, and an unhandled exception. A program
+  linked with a `main` of its own, in C, gets that one instead. A program
+  that defines `$ghul_entry` refers to `$ghul_own_main`, which makes the two
+  together a link error.
 - `void *$ghul_alloc(size_t size)`: `size` bytes, header included, from the
   collected heap, zeroed. The collector scans it for pointers. The program
   stores the object's descriptor in its first word.
@@ -300,6 +303,29 @@ catch:
   unreachable
 }
 ```
+
+### Calls from foreign code
+
+A function foreign code calls by name calls `int32_t $ghul_foreign_enter(void)`
+before it runs any of the program's code, and passes the result to
+`void $ghul_foreign_leave(int32_t entered)` as it returns. It catches every
+exception, since none can unwind through foreign frames.
+
+- **Starting.** Referring to `$ghul_foreign_enter` links a constructor that
+  starts the runtime on the main thread before `main`, so `main` can be in C.
+  libghul's signal handlers are installed then, and the program has no
+  command-line arguments. The marker threads start at the first call.
+- **Threads.** A call can come from any thread. One ghūl did not start is
+  registered with the collector for the length of the call, which costs under a
+  microsecond, with the collector's two signals unblocked. What the thread
+  keeps through `host.thread_set_state` lasts until it ends.
+- **The main thread** stays registered, so a C `main` must not leave the
+  collector's signals, SIGPWR and SIGXCPU, blocked while another thread calls
+  in: the collector then ends the program with "Signals delivery fails
+  constantly".
+- **Output.** Standard output has a buffer of its own, apart from C's
+  `stdout`, so the two are not written in the order the program wrote them
+  unless each is flushed.
 
 ### Reading through null
 
