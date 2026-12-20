@@ -136,7 +136,7 @@ cc main.c query.o
 - **Null tests stay explicit**, as a cell's do, since nothing in the C
   compiler's link would bound the fault map.
 - **Size.** The object holds the whole of libghul, and `cc` leaves nothing out
-  unless told to: passing `-Wl,--gc-sections` takes a quarter off the program.
+  unless told to: passing `-Wl,--gc-sections` takes about a fifth off a small program.
 
 `-l` is refused: a library the program uses is named where the object is
 linked.
