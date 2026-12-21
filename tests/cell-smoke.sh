@@ -239,6 +239,18 @@ fi
 "${tool}" --emit=cell "${tests}/cell-thread.ll" -o "${scratch}/thread.so"
 "${tool}" --emit=cell "${tests}/cell-thread-running.ll" -o "${scratch}/running.so"
 
+# A cell that asks for a thread where no cell loaded defines how to run one
+# is told it didn't start, and the host carries on.
+"${tool}" --emit=cell "${tests}/cell-thread-no-entry.ll" -o "${scratch}/no-entry.so"
+
+status=0
+"${host}" "${scratch}/no-entry.so" || status=$?
+
+if [ "${status}" -ne 3 ]; then
+    echo "FAILED: a thread asked for with no cell defining how to run one exited ${status}, expected 3" >&2
+    exit 1
+fi
+
 status=0
 "${host}" "${scratch}/thread.so" || status=$?
 

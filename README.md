@@ -201,7 +201,8 @@ where an eager load would have refused the cell.
 A cell can start threads. The host's collector is built with threads, as the
 static libraries' is, but marks on one thread. A thread runs its body through
 `$ghul_thread_entry` from the latest cell that defines one, and keeps running
-after the cell that started it has ended. Foreign calls a cell makes, and
+after the cell that started it has ended. While no cell loaded so far defines
+one, `host.thread_start` returns `NULL`. Foreign calls a cell makes, and
 calls back into a cell from foreign code, work as in a program: the host
 starts libghul as a program's constructor does.
 
