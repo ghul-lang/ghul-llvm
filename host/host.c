@@ -63,6 +63,7 @@ static void *(*cell_make_string)(const uint16_t *, int32_t);
 static void *(*cell_make_bytes)(const uint8_t *, int32_t);
 static void (*cell_report_unhandled)(void *);
 static void *(*cell_make_null_reference)(void);
+static void (*cell_thread_entry)(void *);
 
 int32_t $ghul_entry(void) { return cell_entry(); }
 
@@ -82,16 +83,23 @@ void $ghul_report_unhandled(void *exception) {
 
 void *$ghul_make_null_reference(void) { return cell_make_null_reference(); }
 
-/* A cell runs on one thread, so a collection never stops it with a signal
- * and its foreign calls are made directly. */
-_Atomic bool $ghul_threads_started;
+/* A thread a cell starts runs its body through the latest cell's entry: the
+ * closure's layout is the compiler's. A cell from a compiler that doesn't
+ * give one can't start a thread. */
+void $ghul_thread_entry(void *action) {
+    if (!cell_thread_entry) {
+        $libghul_fail("ghul-host: a thread can't start: no cell loaded so far was compiled with support for threads\n");
+    }
 
-int32_t $ghul_foreign_call_begin(void **saved) {
-    (void)saved;
-    return 0;
+    cell_thread_entry(action);
 }
 
-void $ghul_foreign_call_end(int32_t entered) { (void)entered; }
+/* A checkpoint and a fresh worker are copies made with fork, and the
+ * collector, which keeps a record of threads, has to know before it starts:
+ * this runs before any other constructor, foreign.c's included. */
+__attribute__((constructor(101))) static void handle_fork(void) {
+    GC_set_handle_fork(1);
+}
 
 static double elapsed_ms(struct timespec from, struct timespec to) {
     return (double)(to.tv_sec - from.tv_sec) * 1000.0 + (double)(to.tv_nsec - from.tv_nsec) / 1e6;
@@ -141,6 +149,7 @@ static int run_cell(const char *path, int timing) {
     if ((found = dlsym(cell, "$ghul_make_bytes"))) cell_make_bytes = found;
     if ((found = dlsym(cell, "$ghul_report_unhandled"))) cell_report_unhandled = found;
     if ((found = dlsym(cell, "$ghul_make_null_reference"))) cell_make_null_reference = found;
+    if ((found = dlsym(cell, "$ghul_thread_entry"))) cell_thread_entry = found;
 
     cell_entry = dlsym(cell, "$ghul_entry");
 
@@ -330,11 +339,13 @@ static void stand_by(long id, int timing) {
 
 /*
  * Copies the worker as it stands into a checkpoint. Only between cells, with
- * the one thread a served cell runs on and nothing of a cell on the stack, so
- * no thread is in a foreign call and the collector is not stopped mid-way.
+ * nothing of a cell on the stack, and only while no thread a cell started is
+ * still running, so the copy has the one thread, no thread is in a foreign
+ * call and the collector is not stopped mid-way. A thread that has finished
+ * is gone from the copy, and the collector forgets it there.
  */
 static void take_checkpoint(long id, int timing) {
-    if (atomic_load_explicit(&$ghul_threads_started, memory_order_relaxed)) {
+    if (atomic_load_explicit(&$libghul_running_threads, memory_order_acquire) > 0) {
         tell_supervisor("checkpoint %ld refused threads\n", id);
         return;
     }
@@ -779,7 +790,9 @@ int main(int argc, char **argv) {
 
     int first_argument = cells < argc ? cells + 1 : argc;
 
-    GC_INIT();
+    /* The collector and the rest of libghul, once: foreign.c may already
+       have started them from its constructor. */
+    $libghul_start();
 
     struct sigaction action;
 
@@ -789,20 +802,12 @@ int main(int argc, char **argv) {
     sigemptyset(&action.sa_mask);
     sigaction(SIGINT, &action, NULL);
 
-    $libghul_fault_init();
-    $libghul_output_init();
-
     if (serving) {
         $libghul_output_immediate();
     }
 
-    $libghul_clock_init();
-    $libghul_thread_id = 1;
     /* The entry before the first argument stands for the program name. */
     $libghul_arguments_init(argc - first_argument + 1, argv + first_argument - 1);
-    $libghul_environment_init(environ);
-
-    atexit($libghul_flush_output);
 
     int timing = getenv("GHUL_HOST_TIMING") != NULL;
 

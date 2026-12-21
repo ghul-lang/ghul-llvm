@@ -60,6 +60,9 @@ extern _Thread_local bool $libghul_in_foreign;
 extern _Thread_local void *$libghul_foreign_sp;
 void $libghul_note_thread_started(void);
 
+/* How many threads the program started are still running their body. */
+extern _Atomic int64_t $libghul_running_threads;
+
 /* The collector's record of the calling thread, fetched once while it is
  * registered, and forgotten as it unregisters. */
 void *$libghul_thread_handle(void);
