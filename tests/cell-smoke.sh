@@ -277,11 +277,12 @@ fi
 # Calls to foreign code made in the collector's foreign state, from threads a
 # cell started: libghul's foreign call test, built as a shared object with no
 # libraries of its own and loaded after a cell that supplies what it needs, in
-# a served host that keeps a checkpoint after it and resumes it.
+# a served host that keeps a checkpoint after it and resumes it. The static
+# libgcc supplies the helpers gcc calls for atomics on some processors.
 "${tool}" --emit=cell "${tests}/libghul/support.ll" -o "${scratch}/support.so"
 cc -std=c11 -O2 -fPIC -Wall -Wextra -Werror -fno-stack-protector -U_FORTIFY_SOURCE \
     -I "${tests}/../libghul/include" -c "${tests}/libghul/foreign-call.c" -o "${scratch}/foreign-call.o"
-cc -shared -nostdlib -o "${scratch}/foreign-call.so" "${scratch}/foreign-call.o"
+cc -shared -nostdlib -o "${scratch}/foreign-call.so" "${scratch}/foreign-call.o" -lgcc
 
 rm -f "${scratch}/commands"
 mkfifo "${scratch}/commands"
