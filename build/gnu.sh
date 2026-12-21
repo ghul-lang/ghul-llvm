@@ -21,7 +21,7 @@ set -euo pipefail
 . "$(dirname "$0")/common.sh"
 
 gnu_triple="${TRIPLE/-musl/-gnu}"
-gnu_sysroot="${cache}/sysroot-${gnu_triple}-$(cat "${root}/build/versions.sh" "${root}/build/gnu.sh" | sha256sum | cut -c1-12)"
+gnu_sysroot="${cache}/sysroot-${gnu_triple}-$(cat "${root}/build/versions.sh" "${root}/build/gnu.sh" "${root}/build/patches/"*.patch | sha256sum | cut -c1-12)"
 target="${out}/lib/${gnu_triple}"
 
 # Code for an executable loaded at any address, which a C compiler makes of an
@@ -58,12 +58,13 @@ if [ ! -f "${gnu_sysroot}/.complete" ]; then
     }
 
     # The collector, built for threads and with marker threads, as for the
-    # static build. Built for a dynamically linked program, it finds the data
+    # static build, with the same patch. Built for a dynamically linked program, it finds the data
     # segments of the shared libraries the program loads, so their globals
     # are roots.
     unpack "$(fetch "${BDWGC_URL}" "${BDWGC_SHA256}")" "${build}/gc"
     (
         cd "${build}/gc"
+        patch -p1 --quiet <"${root}/build/patches/bdwgc-foreign-state.patch"
         CFLAGS="${common_flags[*]}" LDFLAGS="-no-pie" ./configure \
             --prefix="${build}/gc-install" \
             --disable-shared \

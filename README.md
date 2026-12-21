@@ -64,6 +64,13 @@ Many programs at once are no slower either: the ghūl compiler's llvm
 integration tests, 377 programs built and run 36 at a time on 24 processors,
 took the same wall time (49.3 s against 49.7 s) with either collector.
 
+The collector carries a patch, `build/patches/bdwgc-foreign-state.patch`. A
+collection stops every other thread with a signal, and the signal interrupts a
+system call the thread is making, so a blocking call in C would fail with
+`EINTR`. With the patch, a collection leaves a thread that is in a call to
+foreign code running, and doesn't signal it. "Calls to foreign code" below
+describes how a program makes those calls.
+
 ## Linking dynamically
 
 `--dynamic` links the program against the glibc of the machine it is built on,
@@ -340,6 +347,30 @@ catch:
   unreachable
 }
 ```
+
+### Calls to foreign code
+
+Once a second thread has started, the program makes each call to a foreign
+function between `int32_t $ghul_foreign_call_begin(void **saved)` and
+`void $ghul_foreign_call_end(int32_t entered)`, passing the result of the first
+to the second. Until then, a program with one thread can skip both: the
+collector never signals a thread when no other thread can run, and
+`$ghul_threads_started`, a byte, is 0 until a thread starts.
+
+- **What the collector scans.** While a thread is in the call, the collector
+  scans its stack only down to the frame of `$ghul_foreign_call_begin`. So
+  `saved` is an array in the caller's frame: `$ghul_foreign_call_begin` stores
+  the callee-saved registers in its first `GHUL_FOREIGN_SAVED_REGISTERS`
+  words, and the program stores every pointer it passes to the call in the
+  words after them, before calling it.
+- **After the call.** Read `errno` before calling `$ghul_foreign_call_end`,
+  which can wait until a collection that is running has finished.
+- **Calls back in.** When foreign code calls back into the program, through
+  `$ghul_foreign_enter`, the thread leaves the foreign state while the
+  program's code runs, so that code can allocate.
+- **A gap.** If the program starts its first other thread from such a call
+  back, the outer foreign call already running on that thread wasn't made in
+  the foreign state, so a collection can still interrupt it.
 
 ### Calls from foreign code
 

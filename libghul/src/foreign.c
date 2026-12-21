@@ -46,6 +46,12 @@ static bool enter(void) {
 
     GC_register_my_thread(&stack_base);
 
+    /* The program's own threads now make their foreign calls in the
+       collector's foreign state, which a thread that only calls in has no
+       need of: it is never inside one of the program's calls to foreign code
+       when it arrives. */
+    $libghul_note_thread_started();
+
     if (!prepared) {
         prepared = true;
 
@@ -57,6 +63,7 @@ static bool enter(void) {
 }
 
 static void leave(void) {
+    $libghul_forget_thread_handle();
     GC_unregister_my_thread();
     pthread_sigmask(SIG_SETMASK, &signals, NULL);
 }
@@ -99,16 +106,39 @@ __attribute__((constructor)) static void start(void) {
     $libghul_start();
 }
 
+/* What $ghul_foreign_enter answers. */
+enum {
+    NOTHING_TO_UNDO = 0,
+    REGISTERED = 1,
+    LEFT_FOREIGN_CALL = 2,
+};
+
 int32_t $ghul_foreign_enter(void) {
+    /* A call back from foreign code the program called: the thread leaves
+       the collector's foreign state while it runs the program's code. */
+    if ($libghul_in_foreign) {
+        GC_foreign_leave($libghul_thread_handle());
+        $libghul_in_foreign = false;
+
+        return LEFT_FOREIGN_CALL;
+    }
+
     /* Where another constructor calls in before start has run. */
     $libghul_start();
     $libghul_foreign_init();
 
-    return enter();
+    return enter() ? REGISTERED : NOTHING_TO_UNDO;
 }
 
 void $ghul_foreign_leave(int32_t entered) {
-    if (entered) {
+    if (entered == REGISTERED) {
         leave();
+    } else if (entered == LEFT_FOREIGN_CALL) {
+        /* Back into the foreign call. A foreign call the program made in
+           between began lower down the stack, so the point recorded is at
+           or below where this one began: the collector scans no less than
+           it must. */
+        $libghul_in_foreign = true;
+        GC_foreign_enter($libghul_thread_handle(), $libghul_foreign_sp);
     }
 }

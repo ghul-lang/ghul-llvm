@@ -15,7 +15,7 @@ docker run --rm -e GHUL_LLVM_CACHE="${cache}" -e OWNER="$(id -u):$(id -g)" \
     debian:bookworm bash -c '
         set -euo pipefail
         apt-get update -qq >/dev/null
-        apt-get install -y -qq --no-install-recommends gcc g++ make curl ca-certificates xz-utils file >/dev/null
+        apt-get install -y -qq --no-install-recommends gcc g++ make curl ca-certificates xz-utils file patch >/dev/null
         trap "chown -R ${OWNER} /work/out ${GHUL_LLVM_CACHE}" EXIT
         build/host.sh
     '

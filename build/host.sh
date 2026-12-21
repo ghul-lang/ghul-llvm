@@ -33,6 +33,7 @@ unpack "$(fetch "${BDWGC_URL}" "${BDWGC_SHA256}")" "${build}/gc"
 
 (
     cd "${build}/gc"
+    patch -p1 --quiet <"${root}/build/patches/bdwgc-foreign-state.patch"
     CFLAGS="-O2 -fPIC" ./configure \
         --prefix="${prefix}" \
         --disable-shared \
@@ -139,10 +140,11 @@ for source in "${root}"/libghul/src/*.c; do
     # A cell starts no threads, and the host's collector is single-threaded;
     # static_init.c, which every cell calls, and sync.c, whose per-thread
     # slot, mutexes and condition variables the core library uses whether or
-    # not a program starts threads, are built. The host has its own main, and
-    # foreign code calls nothing in a cell by name.
+    # not a program starts threads, are built. The host has its own main,
+    # foreign code calls nothing in a cell by name, and a cell's calls to
+    # foreign code are made directly (host.c).
     case "$(basename "${source}")" in
-    thread.c | main.c | foreign.c) continue ;;
+    thread.c | main.c | foreign.c | foreign_call.c) continue ;;
     esac
 
     object="${build}/$(basename "${source}" .c).o"

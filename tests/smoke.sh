@@ -514,6 +514,27 @@ for link in static dynamic; do
     done
 done
 
+# Calls to foreign code made in the collector's foreign state, as a compiled
+# program makes them: a blocking call must not fail with EINTR while other
+# threads force collections, and what the callers hold must survive them.
+# FOREIGN_CALL_SECONDS runs it for longer by hand.
+expect_status 0 "builds the foreign call test" \
+    cc -std=c11 -O2 -Wall -Wextra -Werror -fno-stack-protector -U_FORTIFY_SOURCE \
+    -I "${root}/libghul/include" -c "${libghul_tests}/foreign-call.c" -o foreign-call.o
+
+for link in static dynamic; do
+    linking=()
+    [ "${link}" = dynamic ] && linking=(--dynamic)
+
+    expect_status 0 "links the foreign call test (${link})" \
+        "${tool}" "${linking[@]}" "${libghul_tests}/support.ll" foreign-call.o -o "foreign-call-${link}"
+
+    status=0
+    timeout 120 "./foreign-call-${link}" >foreign-call.out 2>&1 || status=$?
+    check "foreign calls go on through collections, on every thread (${link})" \
+        "0 0 EINTR 0 corrupt" "${status} $(cat foreign-call.out)"
+done
+
 # An object with the runtime in it, linked by each C compiler the machine has.
 for level in 0 2; do
     expect_status 0 "builds an object with the runtime in it (-O${level})" \
