@@ -198,6 +198,11 @@ called before that cell is loaded; the cost is that a call to a name no cell eve
 defines ends the process, with the dynamic loader's message naming the symbol,
 where an eager load would have refused the cell.
 
+A cell can start threads. The host's collector is built with threads, as the
+static libraries' is, but marks on one thread. A thread runs its body through
+`$ghul_thread_entry` from the latest cell that defines one, and keeps running
+after the cell that started it has ended.
+
 `ghul-host --serve <commands>` keeps the process, and so every cell's code and
 data, for as long as it is asked to. It reads one line at a time from the file or
 named pipe `<commands>`; a line naming a cell loads and runs it, and `quit` ends
@@ -219,7 +224,7 @@ session, each a stopped copy of the worker as it stood between two cells:
 
 | command | what the host does | what it writes |
 | --- | --- | --- |
-| `checkpoint <id>` | copies the worker as it stands now | `\x01checkpoint-done <id> 0`, or a reason in place of `0`: `threads` if a cell has started a thread, `fork`, `limit` (1024 kept) or `duplicate` |
+| `checkpoint <id>` | copies the worker as it stands now | `\x01checkpoint-done <id> 0`, or a reason in place of `0`: `threads` if a thread a cell started is still running, `fork`, `limit` (1024 kept) or `duplicate` |
 | `resume <id>` | ends the worker and carries on from that checkpoint, which stays | `\x01resume-done <id> 0`, or `unknown` |
 | `forget <id>` | ends that checkpoint | `\x01forget-done <id>` |
 

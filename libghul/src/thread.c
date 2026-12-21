@@ -22,6 +22,9 @@ extern void $ghul_thread_entry(void *action) __attribute__((weak));
 
 /* --- Starting and joining ------------------------------------------------- */
 
+/* How many started threads haven't finished their body yet. */
+_Atomic int64_t $libghul_running_threads;
+
 #define DEFAULT_STACK_SIZE ((size_t)8 << 20)
 
 typedef struct {
@@ -57,6 +60,8 @@ static void *run(void *argument) {
     $libghul_thread_slot_end();
 
     $libghul_signal_stack_end(signal_stack);
+
+    atomic_fetch_sub_explicit(&$libghul_running_threads, 1, memory_order_release);
     return NULL;
 }
 
@@ -83,10 +88,13 @@ void *$ghul_host_thread_start(void *action, int64_t stack_size) {
     /* musl's own default is 128 KB, far less than a main thread has. */
     pthread_attr_setstacksize(&attributes, stack_size > 0 ? (size_t)stack_size : DEFAULT_STACK_SIZE);
 
+    atomic_fetch_add_explicit(&$libghul_running_threads, 1, memory_order_acq_rel);
+
     int failed = GC_pthread_create(&started->thread, &attributes, run, given);
     pthread_attr_destroy(&attributes);
 
     if (failed) {
+        atomic_fetch_sub_explicit(&$libghul_running_threads, 1, memory_order_release);
         GC_FREE(given);
         return NULL;
     }

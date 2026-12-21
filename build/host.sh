@@ -26,8 +26,10 @@ unpack() {
     tar -xf "${archive}" -C "${directory}" --strip-components=1
 }
 
-# The collector, single-threaded as for the static build. The collector reads
-# the data segments of the objects dlopen loads when it collects, so a cell's
+# The collector, with threads as for the static build, so a cell can start
+# one, but without parallel marking: a checkpoint is a copy made with fork,
+# and marker threads would have to be running in it. The collector reads the
+# data segments of the objects dlopen loads when it collects, so a cell's
 # globals are roots.
 unpack "$(fetch "${BDWGC_URL}" "${BDWGC_SHA256}")" "${build}/gc"
 
@@ -38,8 +40,9 @@ unpack "$(fetch "${BDWGC_URL}" "${BDWGC_SHA256}")" "${build}/gc"
         --prefix="${prefix}" \
         --disable-shared \
         --enable-static \
-        --disable-threads \
+        --enable-threads=posix \
         --disable-parallel-mark \
+        --enable-thread-local-alloc \
         --disable-gcj-support \
         --disable-java-finalization \
         --disable-docs \
@@ -137,14 +140,10 @@ flags=(
 objects=()
 
 for source in "${root}"/libghul/src/*.c; do
-    # A cell starts no threads, and the host's collector is single-threaded;
-    # static_init.c, which every cell calls, and sync.c, whose per-thread
-    # slot, mutexes and condition variables the core library uses whether or
-    # not a program starts threads, are built. The host has its own main,
-    # foreign code calls nothing in a cell by name, and a cell's calls to
-    # foreign code are made directly (host.c).
+    # The host has its own main, and foreign code calls nothing in a cell by
+    # name.
     case "$(basename "${source}")" in
-    thread.c | main.c | foreign.c | foreign_call.c) continue ;;
+    main.c | foreign.c) continue ;;
     esac
 
     object="${build}/$(basename "${source}" .c).o"
@@ -164,6 +163,6 @@ gcc -rdynamic -o "${target}/ghul-host" "${build}/host.o" \
     "${prefix}/lib/libghul.a" "${prefix}/lib/libtommath.a" "${prefix}/lib/libgc.a" "${prefix}/lib/libunwind.a" \
     -Wl,--no-whole-archive \
     "${prefix}/lib/libbacktrace.a" \
-    -ldl -lm
+    -ldl -lm -pthread
 
 echo "built ${target}/ghul-host"

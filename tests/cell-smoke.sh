@@ -233,4 +233,45 @@ if [ "${status}" -ne 7 ]; then
     exit 1
 fi
 
+# A cell can start a thread: both threads allocate across forced collections
+# and keep what they hold. A checkpoint is taken once the thread has
+# finished, and refused while a thread a cell started is still running.
+"${tool}" --emit=cell "${tests}/cell-thread.ll" -o "${scratch}/thread.so"
+"${tool}" --emit=cell "${tests}/cell-thread-running.ll" -o "${scratch}/running.so"
+
+status=0
+"${host}" "${scratch}/thread.so" || status=$?
+
+if [ "${status}" -ne 11 ]; then
+    echo "FAILED: a cell that starts a thread exited ${status}, expected 11" >&2
+    exit 1
+fi
+
+rm -f "${scratch}/commands"
+mkfifo "${scratch}/commands"
+
+"${host}" --serve "${scratch}/commands" > "${scratch}/threaded" 2> /dev/null &
+server=$!
+
+{
+    echo "${scratch}/thread.so"
+    echo "checkpoint 1"
+    echo "${scratch}/count.so"
+    echo "resume 1"
+    echo "${scratch}/thread.so"
+    echo "${scratch}/running.so"
+    echo "checkpoint 2"
+} > "${scratch}/commands"
+
+status=0
+wait "${server}" || status=$?
+
+expected=$(printf '\001cell-done 11\n\001checkpoint-done 1 0\n\001cell-done 1\n\001resume-done 1 0\n\001cell-done 11\n\001cell-done 0\n\001checkpoint-done 2 threads\n')
+
+if [ "$(cat "${scratch}/threaded")" != "${expected}" ] || [ "${status}" -ne 0 ]; then
+    echo "FAILED: the host with a threaded cell exited ${status} and wrote:" >&2
+    cat -v "${scratch}/threaded" >&2
+    exit 1
+fi
+
 echo "ok: a cell is loaded and run by the host"
