@@ -84,8 +84,10 @@ void $ghul_report_unhandled(void *exception) {
 void *$ghul_make_null_reference(void) { return cell_make_null_reference(); }
 
 /* A thread a cell starts runs its body through the latest cell's entry: the
- * closure's layout is the compiler's. A cell from a compiler that doesn't
- * give one can't start a thread. */
+ * closure's layout is the compiler's. While no cell loaded so far gives one,
+ * a thread doesn't start, and the cell that asked is told so. */
+bool $libghul_can_start_threads(void) { return cell_thread_entry != NULL; }
+
 void $ghul_thread_entry(void *action) {
     if (!cell_thread_entry) {
         $libghul_fail("ghul-host: a thread can't start: no cell loaded so far was compiled with support for threads\n");

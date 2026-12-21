@@ -14,11 +14,16 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 
 /* Defined by the program: calls the function value `action`, which takes
    nothing and answers nothing. A program that starts no thread need not
    define it. */
 extern void $ghul_thread_entry(void *action) __attribute__((weak));
+
+/* Defined by a host that loads the program's code a piece at a time: false
+   while nothing it has loaded defines how to run a thread's body. */
+extern bool $libghul_can_start_threads(void) __attribute__((weak));
 
 /* --- Starting and joining ------------------------------------------------- */
 
@@ -66,7 +71,7 @@ static void *run(void *argument) {
 }
 
 void *$ghul_host_thread_start(void *action, int64_t stack_size) {
-    if (!$ghul_thread_entry) {
+    if (!$ghul_thread_entry || ($libghul_can_start_threads && !$libghul_can_start_threads())) {
         return NULL;
     }
 
