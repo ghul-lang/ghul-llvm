@@ -140,10 +140,9 @@ flags=(
 objects=()
 
 for source in "${root}"/libghul/src/*.c; do
-    # The host has its own main, and foreign code calls nothing in a cell by
-    # name.
+    # The host has its own main.
     case "$(basename "${source}")" in
-    main.c | foreign.c) continue ;;
+    main.c) continue ;;
     esac
 
     object="${build}/$(basename "${source}" .c).o"

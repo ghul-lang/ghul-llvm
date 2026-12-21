@@ -94,6 +94,13 @@ void $ghul_thread_entry(void *action) {
     cell_thread_entry(action);
 }
 
+/* A checkpoint and a fresh worker are copies made with fork, and the
+ * collector, which keeps a record of threads, has to know before it starts:
+ * this runs before any other constructor, foreign.c's included. */
+__attribute__((constructor(101))) static void handle_fork(void) {
+    GC_set_handle_fork(1);
+}
+
 static double elapsed_ms(struct timespec from, struct timespec to) {
     return (double)(to.tv_sec - from.tv_sec) * 1000.0 + (double)(to.tv_nsec - from.tv_nsec) / 1e6;
 }
@@ -783,10 +790,9 @@ int main(int argc, char **argv) {
 
     int first_argument = cells < argc ? cells + 1 : argc;
 
-    /* A checkpoint and a fresh worker are copies made with fork; the
-       collector has to know, as it keeps a record of threads. */
-    GC_set_handle_fork(1);
-    GC_INIT();
+    /* The collector and the rest of libghul, once: foreign.c may already
+       have started them from its constructor. */
+    $libghul_start();
 
     struct sigaction action;
 
@@ -796,20 +802,12 @@ int main(int argc, char **argv) {
     sigemptyset(&action.sa_mask);
     sigaction(SIGINT, &action, NULL);
 
-    $libghul_fault_init();
-    $libghul_output_init();
-
     if (serving) {
         $libghul_output_immediate();
     }
 
-    $libghul_clock_init();
-    $libghul_thread_id = 1;
     /* The entry before the first argument stands for the program name. */
     $libghul_arguments_init(argc - first_argument + 1, argv + first_argument - 1);
-    $libghul_environment_init(environ);
-
-    atexit($libghul_flush_output);
 
     int timing = getenv("GHUL_HOST_TIMING") != NULL;
 
