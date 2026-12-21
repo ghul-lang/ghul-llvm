@@ -177,6 +177,33 @@ extern const char $ghul_own_main;
 int32_t $ghul_foreign_enter(void);
 void $ghul_foreign_leave(int32_t entered);
 
+/* --- Calls to foreign code ------------------------------------------- */
+
+/*
+ * The program brackets each call to a foreign function with these. Before
+ * the call, with its arguments worked out, it stores every argument that is
+ * a pointer into `saved`, from GHUL_FOREIGN_SAVED_REGISTERS on, and calls
+ * $ghul_foreign_call_begin(saved), which stores the callee-saved registers
+ * in the words before them. `saved` is in the caller's frame, so the
+ * collector, which does not scan the foreign function's frames while the
+ * thread is in the call, still finds what the caller holds. After the call,
+ * and after reading errno where it needs to, it passes what
+ * $ghul_foreign_call_begin returned to $ghul_foreign_call_end, which can
+ * wait for a collection to finish.
+ */
+#define GHUL_FOREIGN_SAVED_REGISTERS 12
+
+/*
+ * 0 until the program starts a thread or foreign code calls in on a thread
+ * ghūl did not start, then 1. Until it is 1, no collection can stop a
+ * thread with a signal, so the program can make its foreign calls without
+ * $ghul_foreign_call_begin and $ghul_foreign_call_end.
+ */
+extern _Atomic bool $ghul_threads_started;
+
+int32_t $ghul_foreign_call_begin(void **saved);
+void $ghul_foreign_call_end(int32_t entered);
+
 /* --- Exceptions --------------------------------------------------------- */
 
 /*

@@ -19,7 +19,7 @@ work="${cache}/build"
 # named for what it came from, the sysroot by a hash of the scripts that pin
 # and build it, so a change to either never reuses an old one.
 llvm_prefix="${cache}/${LLVM_RELEASE}"
-sysroot="${cache}/sysroot-${TRIPLE}-$(cat "${root}/build/versions.sh" "${root}/build/sysroot.sh" | sha256sum | cut -c1-12)"
+sysroot="${cache}/sysroot-${TRIPLE}-$(cat "${root}/build/versions.sh" "${root}/build/sysroot.sh" "${root}/build/patches/"*.patch | sha256sum | cut -c1-12)"
 
 # musl, installed with its headers and the musl-gcc wrapper that compiles C
 # against it: libghul and the collector are built with it.

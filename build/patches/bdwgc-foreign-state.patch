@@ -1,0 +1,208 @@
+Applied to the collector, Boehm GC 8.2.12, by build/sysroot.sh and
+build/gnu.sh before it is configured.
+
+Upstream, a collection stops every other thread with a signal, unless the
+thread is inside GC_do_blocking. The signal interrupts a system call the
+thread is making, so a blocking call in foreign code fails with EINTR; and
+GC_do_blocking takes the allocator lock on the way in and out, which costs
+far more than a foreign call itself once several threads make them.
+
+This patch adds GC_foreign_enter and GC_foreign_leave, which mark the calling
+thread as being in foreign code with no lock. A collection claims such a
+thread instead of signalling it, scanning its stack from the point
+GC_foreign_enter recorded, and the thread cannot leave until the world
+restarts. A thread the collector has decided to signal cannot enter until it
+has taken the signal, so the signal never lands inside foreign code.
+
+Upstream has no equivalent as of 8.2.12; its development branch has
+GC_do_blocking take the lock as a reader, which is still a lock per call.
+
+diff -ru a/include/gc.h b/include/gc.h
+--- a/include/gc.h
++++ b/include/gc.h
+@@ -1640,6 +1640,22 @@
+ GC_API void * GC_CALL GC_do_blocking(GC_fn_type /* fn */,
+                                 void * /* client_data */) GC_ATTR_NONNULL(1);
+ 
++/* A cheaper form of GC_do_blocking() for a thread that calls foreign   */
++/* code many times, most of them briefly.  GC_foreign_enter() takes no  */
++/* lock: it records sp as the lowest stack address the collector scans  */
++/* for the thread, and marks the thread as being in foreign code, which */
++/* the collector then claims instead of sending it the stop signal.     */
++/* So a system call made in foreign code is not interrupted by a        */
++/* collection.  Every value the collector must see while the thread is  */
++/* in foreign code has to be at or above sp, callee-saved registers     */
++/* included.  GC_foreign_leave() returns the thread to the active state */
++/* and waits, on the allocation lock, if a collection has claimed it.   */
++/* handle is what GC_get_my_stackbottom() returned for the thread, and  */
++/* the thread must be registered throughout.  A thread may not call any */
++/* GC function, or touch the heap, between the two.                     */
++GC_API void GC_CALL GC_foreign_enter(void * /* handle */, void * /* sp */);
++GC_API void GC_CALL GC_foreign_leave(void * /* handle */);
++
+ /* Call a function switching to the "active" state of the collector for */
+ /* the current thread (i.e. the user function is allowed to call any    */
+ /* GC function and/or manipulate pointers to the garbage collected      */
+diff -ru a/include/private/pthread_support.h b/include/private/pthread_support.h
+--- a/include/private/pthread_support.h
++++ b/include/private/pthread_support.h
+@@ -80,6 +80,30 @@
+ #       define DISABLED_GC 0x10 /* Collections are disabled while the   */
+                                 /* thread is exiting.                   */
+ 
++    volatile AO_t foreign_state;
++                                /* Set without the GC lock by the       */
++                                /* thread itself: GC_FOREIGN_ACTIVE, or */
++                                /* GC_FOREIGN_IN after recording        */
++                                /* stop_info.stack_ptr.  A collection   */
++                                /* moves GC_FOREIGN_IN to               */
++                                /* GC_FOREIGN_CLAIMED and back, so the  */
++                                /* thread cannot return to the active   */
++                                /* state until the world restarts; and  */
++                                /* moves GC_FOREIGN_ACTIVE to           */
++                                /* GC_FOREIGN_SIGNALLED before sending  */
++                                /* the suspend signal, so the thread    */
++                                /* takes the signal before it goes into */
++                                /* foreign code, where the signal would */
++                                /* interrupt a system call.  The        */
++                                /* suspend handler moves it back.       */
++#       define GC_FOREIGN_ACTIVE 0
++#       define GC_FOREIGN_IN 1
++#       define GC_FOREIGN_CLAIMED 2
++#       define GC_FOREIGN_SIGNALLED 3
++    AO_t foreign_claimed_at;    /* Protected by GC lock.  The           */
++                                /* GC_stop_count of the collection that */
++                                /* last claimed the thread.             */
++
+     unsigned char thread_blocked;
+                                 /* Protected by GC lock.                */
+                                 /* Treated as a boolean value.  If set, */
+diff -ru a/pthread_stop_world.c b/pthread_stop_world.c
+--- a/pthread_stop_world.c
++++ b/pthread_stop_world.c
+@@ -441,6 +441,14 @@
+                              (AO_t)((word)my_stop_count | THREAD_RESTARTED));
+     }
+   }
++  {
++    /* The thread can go into foreign code again: see GC_foreign_enter. */
++    AO_t signalled = GC_FOREIGN_SIGNALLED;
++
++    (void)__atomic_compare_exchange_n(&me->foreign_state, &signalled,
++                                      (AO_t)GC_FOREIGN_ACTIVE, 0,
++                                      __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
++  }
+   RESTORE_CANCEL(cancel_state);
+ }
+ 
+@@ -927,6 +935,88 @@
+   int GC_stopping_pid = 0;
+ #endif
+ 
++/* A sequentially consistent compare-and-swap on a thread's foreign */
++/* state; AO_compare_and_swap_full is not in the collector's own     */
++/* atomic operations.                                                */
++static int GC_foreign_cas(volatile AO_t *p, AO_t ov, AO_t nv)
++{
++  return (int)__atomic_compare_exchange_n(p, &ov, nv, 0, __ATOMIC_SEQ_CST,
++                                          __ATOMIC_SEQ_CST);
++}
++
++/* We hold the allocation lock.  Claim a thread that is in foreign  */
++/* code, so that it stays stopped, as far as the heap is concerned, */
++/* without a signal.  True if it is claimed in this collection;     */
++/* false if it is to be sent the signal, and then it cannot go into */
++/* foreign code until it has taken the signal.                      */
++STATIC GC_bool GC_claim_foreign(GC_thread p)
++{
++  for (;;) {
++    AO_t state = AO_load_acquire(&p->foreign_state);
++
++    if (GC_FOREIGN_SIGNALLED == state)
++      return FALSE; /* resending a signal */
++    if (GC_FOREIGN_ACTIVE == state) {
++      if (GC_foreign_cas(&p->foreign_state, GC_FOREIGN_ACTIVE,
++                         GC_FOREIGN_SIGNALLED))
++        return FALSE;
++      continue;
++    }
++    if (GC_FOREIGN_CLAIMED == state
++        || GC_foreign_cas(&p->foreign_state, GC_FOREIGN_IN,
++                                    GC_FOREIGN_CLAIMED)) {
++      p -> foreign_claimed_at = GC_stop_count;
++      return TRUE;
++    }
++  }
++}
++
++GC_API void GC_CALL GC_foreign_enter(void *handle, void *sp)
++{
++  GC_thread me = (GC_thread)handle;
++
++  for (;;) {
++    AO_store((volatile AO_t *)&me->stop_info.stack_ptr, (AO_t)sp);
++    if (GC_foreign_cas(&me->foreign_state, GC_FOREIGN_ACTIVE, GC_FOREIGN_IN))
++      return;
++
++    /* A collection is about to stop this thread with a signal.  Wait  */
++    /* for it here, where it interrupts nothing.  With the signal       */
++    /* blocked, the state cannot change under the test, and sigsuspend */
++    /* unblocks it and waits in one step, so the signal is not missed  */
++    /* however it is timed.                                             */
++    {
++      sigset_t blocked, old, waiting;
++
++      sigemptyset(&blocked);
++      sigaddset(&blocked, GC_sig_suspend);
++      if (pthread_sigmask(SIG_BLOCK, &blocked, &old) != 0)
++        ABORT("pthread_sigmask failed");
++      waiting = old;
++      sigdelset(&waiting, GC_sig_suspend);
++      if (GC_FOREIGN_SIGNALLED == AO_load_acquire(&me->foreign_state))
++        sigsuspend(&waiting);
++      if (pthread_sigmask(SIG_SETMASK, &old, NULL) != 0)
++        ABORT("pthread_sigmask failed");
++    }
++  }
++}
++
++GC_API void GC_CALL GC_foreign_leave(void *handle)
++{
++  GC_thread me = (GC_thread)handle;
++
++  while (!GC_foreign_cas(&me->foreign_state, GC_FOREIGN_IN,
++                                   GC_FOREIGN_ACTIVE)) {
++    DCL_LOCK_STATE;
++
++    /* The collection that claimed this thread holds the lock until */
++    /* it has restarted the world and released the claim.           */
++    LOCK();
++    UNLOCK();
++  }
++}
++
+ /* We hold the allocation lock.  Suspend all threads that might */
+ /* still be running.  Return the number of suspend signals that */
+ /* were sent.                                                   */
+@@ -946,6 +1036,7 @@
+         if (!THREAD_EQUAL(p -> id, self)) {
+             if ((p -> flags & FINISHED) != 0) continue;
+             if (p -> thread_blocked) /* Will wait */ continue;
++            if (GC_claim_foreign(p)) continue;
+ #           ifndef GC_OPENBSD_UTHREADS
+ #             ifdef GC_ENABLE_SUSPEND_THREAD
+                 if ((p -> stop_info.ext_suspend_cnt & 1) != 0) continue;
+@@ -1287,6 +1378,13 @@
+         if (!THREAD_EQUAL(p -> id, self)) {
+           if ((p -> flags & FINISHED) != 0) continue;
+           if (p -> thread_blocked) continue;
++          if (p -> foreign_claimed_at == GC_stop_count) {
++            /* Claimed in foreign code, not signalled: release the  */
++            /* claim, once, and send nothing.                       */
++            if (AO_load(&p->foreign_state) == GC_FOREIGN_CLAIMED)
++              AO_store_release(&p->foreign_state, GC_FOREIGN_IN);
++            continue;
++          }
+ #         ifndef GC_OPENBSD_UTHREADS
+ #           ifdef GC_ENABLE_SUSPEND_THREAD
+               if ((p -> stop_info.ext_suspend_cnt & 1) != 0) continue;

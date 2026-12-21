@@ -75,6 +75,8 @@ void *$ghul_host_thread_start(void *action, int64_t stack_size) {
     given->action = action;
     given->id = $libghul_next_thread_id();
 
+    $libghul_note_thread_started();
+
     pthread_attr_t attributes;
     pthread_attr_init(&attributes);
 

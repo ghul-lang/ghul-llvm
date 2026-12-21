@@ -5,6 +5,8 @@
 
 #include "ghul.h"
 
+#include <stdatomic.h>
+
 /* .NET's exit status when a program ends abnormally: 128 + SIGABRT. */
 #define LIBGHUL_FAILURE_STATUS 134
 
@@ -46,6 +48,18 @@ void $libghul_files_thread_exit(void);
 /* Frees the calling thread's slot for the program's state, as it ends. */
 void $libghul_thread_slot_end(void);
 void $libghul_spawn_thread_exit(void);
+
+/* The calls to foreign functions (foreign_call.c): whether the calling
+ * thread is in a foreign call, and where its stack was scanned from as the
+ * call began. */
+extern _Thread_local bool $libghul_in_foreign;
+extern _Thread_local void *$libghul_foreign_sp;
+void $libghul_note_thread_started(void);
+
+/* The collector's record of the calling thread, fetched once while it is
+ * registered, and forgotten as it unregisters. */
+void *$libghul_thread_handle(void);
+void $libghul_forget_thread_handle(void);
 
 /* Calls the program's $ghul_exit_sweep, where it defines one, once. */
 void $libghul_exit_sweep(void);
