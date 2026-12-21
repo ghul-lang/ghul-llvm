@@ -213,6 +213,30 @@ leaves the session as the cell left it; one that arrives between cells is
 ignored. The cell is abandoned where it stands, so work it was part way through,
 an allocation included, is not finished.
 
+The served host is a supervisor process that reads the commands, and a worker
+process that runs the cells. A driver can ask it to keep checkpoints of the
+session, each a stopped copy of the worker as it stood between two cells:
+
+| command | what the host does | what it writes |
+| --- | --- | --- |
+| `checkpoint <id>` | copies the worker as it stands now | `\x01checkpoint-done <id> 0`, or a reason in place of `0`: `threads` if a cell has started a thread, `fork`, `limit` (1024 kept) or `duplicate` |
+| `resume <id>` | ends the worker and carries on from that checkpoint, which stays | `\x01resume-done <id> 0`, or `unknown` |
+| `forget <id>` | ends that checkpoint | `\x01forget-done <id>` |
+
+Once a driver has asked for a checkpoint, a cell that takes the worker down,
+by a signal or by calling `exit`, no longer ends the host. The host carries on
+from the latest checkpoint the session reached, either by taking it or by
+resuming it, and writes
+`\x01cell-lost <signal|exit> <number> restored <id>` in place of
+`cell-done`. With no checkpoint to go back to it writes `restored -1` and ends
+with status 2. If the driver never asks for a checkpoint, the host ends when
+that cell does, with the cell's exit status or, when a signal ends the cell, 128
+plus the signal number.
+
+A checkpoint shares open files and sockets with the worker. It uses extra
+memory for each page that later cells change. Checkpoints end when the supervisor
+does, however it ends.
+
 ## The libghul ABI
 
 **Version 4.** `ghul-llvm --abi-version` prints it, and a program can refer to

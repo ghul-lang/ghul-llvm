@@ -149,6 +149,70 @@ echo quit >&5
 wait "${server}"
 exec 5>&-
 
+# A checkpoint keeps the session as it stood after a cell. Resuming it brings
+# that state back; a cell that takes the worker down, by a signal or by
+# exiting, brings back the latest checkpoint; and with that one forgotten
+# there is none to come back to, so the host ends.
+"${tool}" --emit=cell "${tests}/cell-count.ll" -o "${scratch}/count.so"
+"${tool}" --emit=cell "${tests}/cell-crash.ll" -o "${scratch}/crash.so"
+"${tool}" --emit=cell "${tests}/cell-exit.ll" -o "${scratch}/exit.so"
+
+rm -f "${scratch}/commands"
+mkfifo "${scratch}/commands"
+
+"${host}" --serve "${scratch}/commands" > "${scratch}/checkpoints" 2> /dev/null &
+server=$!
+
+{
+    echo "${scratch}/count.so"
+    echo "checkpoint 1"
+    echo "${scratch}/count.so"
+    echo "${scratch}/count.so"
+    echo "resume 1"
+    echo "${scratch}/count.so"
+    echo "${scratch}/crash.so"
+    echo "${scratch}/count.so"
+    echo "${scratch}/exit.so"
+    echo "${scratch}/count.so"
+    echo "resume 7"
+    echo "forget 1"
+    echo "${scratch}/crash.so"
+} > "${scratch}/commands"
+
+status=0
+wait "${server}" || status=$?
+
+expected=$(printf '\001cell-done 1\n\001checkpoint-done 1 0\n\001cell-done 2\n\001cell-done 3\n\001resume-done 1 0\n\001cell-done 2\n\001cell-lost signal 9 restored 1\n\001cell-done 2\n\001cell-lost exit 3 restored 1\n\001cell-done 2\n\001resume-done 7 unknown\n\001forget-done 1\n\001cell-lost signal 9 restored -1\n')
+
+if [ "$(cat "${scratch}/checkpoints")" != "${expected}" ] || [ "${status}" -ne 2 ]; then
+    echo "FAILED: the host with checkpoints exited ${status} and wrote:" >&2
+    cat -v "${scratch}/checkpoints" >&2
+    exit 1
+fi
+
+# A driver that never asks for a checkpoint has the host end with the cell
+# that took the worker down, as a single process would.
+rm -f "${scratch}/commands"
+mkfifo "${scratch}/commands"
+
+"${host}" --serve "${scratch}/commands" > "${scratch}/unchecked" 2> /dev/null &
+server=$!
+
+{
+    echo "${scratch}/count.so"
+    echo "${scratch}/exit.so"
+    echo "${scratch}/count.so"
+} > "${scratch}/commands"
+
+status=0
+wait "${server}" || status=$?
+
+if [ "$(cat "${scratch}/unchecked")" != "$(printf '\001cell-done 1\n')" ] || [ "${status}" -ne 3 ]; then
+    echo "FAILED: the host without checkpoints exited ${status} and wrote:" >&2
+    cat -v "${scratch}/unchecked" >&2
+    exit 1
+fi
+
 "${tool}" --emit=cell "${tests}/cell-static.ll" -o "${scratch}/static.so"
 
 status=0
