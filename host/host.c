@@ -20,7 +20,9 @@
  * keeps the process, and so every cell's code and data, for as long as it
  * is asked to: it reads one line at a time from the file or named pipe
  * <commands>, and a line naming a cell loads it and runs it. The program's
- * standard input and output stay the program's. When a cell has run, the
+ * standard input and output stay the program's, and what a cell writes to
+ * standard output is written as it comes, as at a terminal, so a driver can
+ * show it while the cell is still running. When a cell has run, the
  * host flushes what it printed and then writes a line to standard output
  * that begins with the byte 0x01, "cell-done" and the cell's status, so a
  * driver knows where that cell's output ends. An exception nothing in the
@@ -232,6 +234,11 @@ int main(int argc, char **argv) {
 
     $libghul_fault_init();
     $libghul_output_init();
+
+    if (serving) {
+        $libghul_output_immediate();
+    }
+
     $libghul_clock_init();
     $libghul_thread_id = 1;
     /* The entry before the first argument stands for the program name. */

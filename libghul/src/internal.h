@@ -21,6 +21,10 @@ void $libghul_clock_init(void);
 void $libghul_fault_init(void);
 void $libghul_output_init(void);
 
+/* Writes standard output as it comes, as at a terminal, wherever it goes:
+   for a host whose driver shows a cell's output while the cell runs. */
+void $libghul_output_immediate(void);
+
 /* Write the stack, innermost frame first, to standard error: from the caller,
  * or from the registers a signal handler was handed. */
 void $libghul_write_backtrace(void);
