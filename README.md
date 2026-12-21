@@ -242,8 +242,10 @@ that cell does, with the cell's exit status or, when a signal ends the cell, 128
 plus the signal number.
 
 A checkpoint shares open files and sockets with the worker. It uses extra
-memory for each page that later cells change. Checkpoints end when the supervisor
-does, however it ends.
+memory for each page that later cells change. The worker and the checkpoints end
+when the supervisor does, however it ends, even while a cell is running. If
+nothing reads the supervisor's standard output any more, as when the driver has
+ended, the supervisor ends too, along with the worker and the checkpoints.
 
 ## The libghul ABI
 

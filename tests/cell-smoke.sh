@@ -322,4 +322,52 @@ if [ "$(cat "${scratch}/foreign")" != "${expected}" ] || [ "${status}" -ne 0 ]; 
     exit 1
 fi
 
+# Nothing of a served host may outlive it, however it ends, while a cell
+# spins and a checkpoint is kept: the supervisor killed by a signal, or the
+# driver reading its output gone.
+for way in KILL TERM HUP reader; do
+    commands="${scratch}/orphan-${way}"
+    output="${scratch}/orphan-${way}.out"
+    mkfifo "${commands}" "${output}.pipe"
+    exec 5<>"${commands}"
+
+    cat "${output}.pipe" > "${output}" &
+    reader=$!
+    "${host}" --serve "${commands}" > "${output}.pipe" 2> /dev/null &
+    server=$!
+
+    printf '%s\n' "${scratch}/cell.so" "checkpoint 1" "${scratch}/loop.so" >&5
+
+    for _ in $(seq 1 100); do
+        grep -q "checkpoint-done 1 0" "${output}" 2>/dev/null && break
+        sleep 0.1
+    done
+    sleep 0.5
+
+    if [ "${way}" = reader ]; then
+        kill "${reader}"
+    else
+        kill -"${way}" "${server}"
+    fi
+
+    left=1
+    for _ in $(seq 1 50); do
+        left=$( (pgrep -f "[g]hul-host --serve ${commands}\$" || true) | wc -l)
+        [ "${left}" -eq 0 ] && break
+        sleep 0.1
+    done
+
+    { wait "${server}" || true; } 2>/dev/null
+    kill "${reader}" 2>/dev/null || true
+    wait "${reader}" 2>/dev/null || true
+    exec 5>&-
+
+    if [ "${left}" -ne 0 ]; then
+        echo "FAILED: ${left} host processes outlived a supervisor ended by ${way}:" >&2
+        pgrep -af "[g]hul-host --serve ${commands}\$" >&2 || true
+        pkill -KILL -f "[g]hul-host --serve ${commands}\$" || true
+        exit 1
+    fi
+done
+
 echo "ok: a cell is loaded and run by the host"

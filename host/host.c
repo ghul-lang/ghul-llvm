@@ -52,6 +52,7 @@
 #include <sys/signalfd.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <sched.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -205,6 +206,31 @@ static int to_worker = -1, from_worker = -1, lifeline = -1;
 /* The worker, which a SIGINT to the supervisor is passed on to. */
 static volatile pid_t worker_pid;
 
+/* The supervisor, which every worker and checkpoint ends with. */
+static pid_t supervisor_pid;
+
+/*
+ * Has the kernel end this process when the supervisor ends, however it ends,
+ * even while a cell is running and nothing here is reading. A process forked
+ * through a short-lived middle process first waits to be handed to the
+ * supervisor, its subreaper: asking any earlier would end it with the middle
+ * process. One that finds the supervisor already gone ends now.
+ *
+ * - middle: the process this one was forked from, if that one is about to
+ *   end; 0 for a process the supervisor forked itself
+ */
+static void end_with_supervisor(pid_t middle) {
+    while (middle > 0 && getppid() == middle) {
+        sched_yield();
+    }
+
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+
+    if (getppid() != supervisor_pid) {
+        _exit(0);
+    }
+}
+
 enum { MOST_CHECKPOINTS = 1024 };
 
 static void pass_interrupt_on(int signal_number) {
@@ -277,6 +303,7 @@ static void tell_supervisor(const char *format, ...) {
 }
 
 static void work(int timing);
+static void end_all(void);
 
 /*
  * A checkpoint: waits until the supervisor sends SIGUSR1, then forks a worker
@@ -319,7 +346,10 @@ static void stand_by(long id, int timing) {
             pid_t between = fork();
 
             if (between == 0) {
+                pid_t middle = getpid();
+
                 if (fork() == 0) {
+                    end_with_supervisor(middle);
                     close(woken);
                     sigprocmask(SIG_UNBLOCK, &wake, NULL);
                     tell_supervisor("started %ld\n", (long)getpid());
@@ -364,9 +394,11 @@ static void take_checkpoint(long id, int timing) {
     pid_t between = fork();
 
     if (between == 0) {
+        pid_t middle = getpid();
         pid_t checkpoint = fork();
 
         if (checkpoint == 0) {
+            end_with_supervisor(middle);
             stand_by(id, timing);
         }
 
@@ -462,10 +494,19 @@ static int await_worker(int dead_children, pid_t watched, char *line, size_t cap
     int watched_ended = 0;
 
     for (;;) {
-        struct pollfd waiting[2] = {{from_worker, POLLIN, 0}, {dead_children, POLLIN, 0}};
+        /* Standard output is watched as well: a driver that has gone, however
+         * it went, no longer reads it, and nothing a cell does is wanted
+         * then. */
+        struct pollfd waiting[3] = {
+            {from_worker, POLLIN, 0}, {dead_children, POLLIN, 0}, {STDOUT_FILENO, 0, 0}};
 
-        if (poll(waiting, 2, -1) < 0) {
+        if (poll(waiting, 3, -1) < 0) {
             continue;
+        }
+
+        if (waiting[2].revents & (POLLERR | POLLHUP)) {
+            end_all();
+            _exit(2);
         }
 
         if (waiting[1].revents & POLLIN) {
@@ -588,6 +629,7 @@ static int serve(const char *commands, int timing) {
     }
 
     prctl(PR_SET_CHILD_SUBREAPER, 1);
+    supervisor_pid = getpid();
 
     sigset_t children;
 
@@ -603,6 +645,7 @@ static int serve(const char *commands, int timing) {
     }
 
     if (first == 0) {
+        end_with_supervisor(0);
         sigprocmask(SIG_UNBLOCK, &children, NULL);
         fclose(input);
         close(down[1]);
