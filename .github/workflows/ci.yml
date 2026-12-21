@@ -197,6 +197,7 @@ jobs:
         tar -xzf "dist/ghul-llvm-${TRIPLE}.tar.gz" -C "${scratch}"
         tar -xzf "dist/ghul-llvm-host-${TRIPLE/-musl/-gnu}.tar.gz" -C "${scratch}"
         tests/cell-smoke.sh "${scratch}/ghul-llvm-${TRIPLE}" "${scratch}/ghul-llvm-host-${TRIPLE/-musl/-gnu}"
+        tests/cell-checkpoint-stress.sh "${scratch}/ghul-llvm-${TRIPLE}" "${scratch}/ghul-llvm-host-${TRIPLE/-musl/-gnu}"
 
   create_release:
     name: Create release
