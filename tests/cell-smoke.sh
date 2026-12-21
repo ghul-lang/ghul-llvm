@@ -121,6 +121,34 @@ if [ "$(cat "${scratch}/interrupted")" != "${expected}" ]; then
     exit 1
 fi
 
+# What a running cell writes reaches the driver before the cell ends, though
+# standard output is a file.
+"${tool}" --emit=cell "${tests}/cell-write-loop.ll" -o "${scratch}/write-loop.so"
+
+rm -f "${scratch}/commands"
+mkfifo "${scratch}/commands"
+
+exec 5<>"${scratch}/commands"
+
+"${host}" --serve "${scratch}/commands" > "${scratch}/as-written" 2> /dev/null &
+server=$!
+
+echo "${scratch}/write-loop.so" >&5
+sleep 1
+
+if [ "$(cat "${scratch}/as-written")" != "wrote" ]; then
+    echo "FAILED: a running cell's output had not been written:" >&2
+    cat -v "${scratch}/as-written" >&2
+    kill "${server}"
+    exit 1
+fi
+
+kill -INT "${server}"
+echo quit >&5
+
+wait "${server}"
+exec 5>&-
+
 "${tool}" --emit=cell "${tests}/cell-static.ll" -o "${scratch}/static.so"
 
 status=0

@@ -3,7 +3,8 @@
  * the buffer fills, when the program flushes it, before anything goes to
  * standard error, before standard input is read or polled, and at exit, so
  * the two streams interleave in the order the program wrote them. Standard
- * error is written as it comes.
+ * error is written as it comes. At a terminal, or in a host that asks for
+ * it, output is written as it comes as well.
  *
  * Threads share the buffer under one lock, held for the whole of each write,
  * so one call's text is never split by another thread's.
@@ -34,8 +35,15 @@ static _Thread_local uint16_t pending[3];
 /* Whether standard output is a terminal, set once before the program runs. */
 static int is_terminal;
 
+/* Whether the host asked for output to be written as it comes. */
+static int is_immediate;
+
 void $libghul_output_init(void) {
     is_terminal = isatty(1);
+}
+
+void $libghul_output_immediate(void) {
+    is_immediate = 1;
 }
 
 static void write_all(int fd, const char *bytes, size_t length) {
@@ -122,7 +130,7 @@ void $ghul_host_write(const uint16_t *chars, int32_t length, int32_t stream) {
         write_stdout(chars, length);
 
         /* At a terminal, output is seen as it is written. */
-        if (is_terminal) {
+        if (is_terminal || is_immediate) {
             flush_locked();
         }
     }
