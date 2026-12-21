@@ -145,7 +145,7 @@ jobs:
     - name: Install the build tools
       run: |
         apt-get update -qq
-        apt-get install -y -qq --no-install-recommends gcc g++ make curl ca-certificates xz-utils file git tar zstd
+        apt-get install -y -qq --no-install-recommends gcc g++ make curl ca-certificates xz-utils file git tar zstd patch
 
     - uses: actions/checkout@v7
 

@@ -67,6 +67,17 @@ void $ghul_report_unhandled(void *exception) {
 
 void *$ghul_make_null_reference(void) { return cell_make_null_reference(); }
 
+/* A cell runs on one thread, so a collection never stops it with a signal
+ * and its foreign calls are made directly. */
+_Atomic bool $ghul_threads_started;
+
+int32_t $ghul_foreign_call_begin(void **saved) {
+    (void)saved;
+    return 0;
+}
+
+void $ghul_foreign_call_end(int32_t entered) { (void)entered; }
+
 static double elapsed_ms(struct timespec from, struct timespec to) {
     return (double)(to.tv_sec - from.tv_sec) * 1000.0 + (double)(to.tv_nsec - from.tv_nsec) / 1e6;
 }
