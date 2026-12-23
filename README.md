@@ -530,7 +530,8 @@ A name is written without the marks the compiler puts in a symbol: the
 `$global.` before a function outside every namespace, and a `$` before a
 letter, so `$global.run.$closure` is written `run.closure`. `$ghul_entry` is
 written `entry`. A `$` with no letter after it is an operator's name and is
-kept.
+kept. The number that tells apart two functions with the same name is left
+out, so `$global.run.$closure.2` is written `run.closure` too.
 
 The walk is libunwind's, from the frames still live when the report is made,
 seeded from the interrupted registers for a signal; the names come from the

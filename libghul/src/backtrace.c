@@ -95,12 +95,26 @@ static int is_letter(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
 }
 
+/* The end of `name`, or where the number after its last `.` starts. */
+static const char *end_of_name(const char *name) {
+    const char *end = name + strlen(name);
+    const char *digits = end;
+
+    while (digits > name && digits[-1] >= '0' && digits[-1] <= '9') {
+        digits--;
+    }
+
+    return digits < end && digits > name + 1 && digits[-1] == '.' ? digits - 1 : end;
+}
+
 /*
  * Writes a function's name without the marks the compiler puts in a symbol to
  * keep it apart from C's and from the program's own names: the `$global.`
  * before a function outside every namespace, and the `$` that starts a part
  * of the name the compiler made, as in `run.$closure` and `Thing.$get_size`.
- * A `$` with no letter after it is the operator of that name.
+ * A `$` with no letter after it is the operator of that name. The number that
+ * tells apart two functions with the same name, as in `run.$closure.2`, is
+ * left out too: a name the program gives never ends in one.
  */
 static void write_name(const char *name) {
     static const char global[] = "$global.";
@@ -115,8 +129,9 @@ static void write_name(const char *name) {
     }
 
     const char *start = name;
+    const char *end = end_of_name(name);
 
-    for (; *name; name++) {
+    for (; name < end; name++) {
         if (*name == '$' && is_letter(name[1])) {
             write_error(start, (size_t)(name - start));
             start = name + 1;
