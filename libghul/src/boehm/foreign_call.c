@@ -16,7 +16,7 @@
  */
 
 #define GC_THREADS
-#include "internal.h"
+#include "../internal.h"
 
 #include <gc.h>
 #include <stdatomic.h>

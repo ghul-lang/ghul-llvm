@@ -4,11 +4,11 @@
  * captured, and its standard input shared with this process.
  */
 
+#include "collector.h"
 #include "internal.h"
 
 #include <errno.h>
 #include <fcntl.h>
-#include <gc.h>
 #include <poll.h>
 #include <spawn.h>
 #include <stdlib.h>
@@ -38,7 +38,7 @@ static _Thread_local void **captured;
 
 static void **captures(void) {
     if (!captured) {
-        captured = GC_MALLOC_UNCOLLECTABLE(2 * sizeof(void *));
+        captured = $libghul_collector_alloc_root(2 * sizeof(void *));
 
         if (!captured) {
             $libghul_fail("Out of memory.\n");
@@ -250,7 +250,7 @@ void $libghul_spawn_thread_exit(void) {
     command_capacity = 0;
 
     if (captured) {
-        GC_FREE(captured);
+        $libghul_collector_free(captured);
         captured = NULL;
     }
 }

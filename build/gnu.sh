@@ -170,7 +170,7 @@ flags=(
 
 objects=()
 
-for source in "${root}"/libghul/src/*.c; do
+for source in "${root}"/libghul/src/*.c "${root}"/libghul/src/boehm/*.c; do
     object="${build}/$(basename "${source}" .c).o"
     gcc "${flags[@]}" -c "${source}" -o "${object}"
     objects+=("${object}")

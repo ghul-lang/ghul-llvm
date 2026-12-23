@@ -19,6 +19,8 @@ used, and `.github/claude-review.md` for what to be careful of.
 - `libghul/` — libghul (`libghul.a`), ghūl's native support library: C,
   built with musl-gcc.
   `libghul/include/ghul.h` declares the ABI that README.md describes.
+  What depends on the garbage collector is in `libghul/src/boehm/`, behind
+  `libghul/src/collector.h`; the other files don't name a collector.
 - `CMakeLists.txt` — builds `src/` against an unpacked LLVM release, and
   generates the stubs that keep every backend but the target's out of the
   executable.

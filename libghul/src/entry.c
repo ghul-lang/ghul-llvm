@@ -1,9 +1,9 @@
 /* Starting the runtime, and leaving. main itself is in main.c. */
 
+#include "collector.h"
 #include "internal.h"
 
 #include <errno.h>
-#include <gc.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,25 +40,6 @@ void $libghul_exit_sweep(void) {
     }
 }
 
-/* Defined only by the collector built with marker threads, and declared by
-   gc.h only for a program built for threads, which libghul is not. */
-extern void GC_set_markers_count(unsigned markers) __attribute__((weak));
-
-/*
- * Under the collector built with marker threads, at most four markers unless
- * GC_MARKERS says otherwise: more than four gained little on the heaps
- * measured, and each costs a thread.
- */
-static void start_collector(void) {
-    if (GC_set_markers_count && !getenv("GC_MARKERS")) {
-        long processors = sysconf(_SC_NPROCESSORS_ONLN);
-
-        GC_set_markers_count(processors < 1 ? 1 : processors > 4 ? 4 : (unsigned)processors);
-    }
-
-    GC_INIT();
-}
-
 void $libghul_start(void) {
     static bool started;
 
@@ -68,7 +49,7 @@ void $libghul_start(void) {
 
     started = true;
 
-    start_collector();
+    $libghul_collector_start();
 
     /* This is the main thread. */
     $libghul_thread_id = 1;
