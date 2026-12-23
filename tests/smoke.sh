@@ -180,7 +180,7 @@ libghul_tests="${tests}/libghul"
 expect_status 0 "builds the libghul tests' support object" \
     "${tool}" --emit=obj "${libghul_tests}/support.ll" -o support.o
 
-for program in output process process-path spawn spawn-missing clone identity-hash-spread memory heap lines flush pending pending-long-line raw-keys signal-watch characters collector idle-collection scalars unhandled unhandled-hint exit exceptions escaped bigint bigint-churn bigint-negative-exponent files listing null null-wild null-unhandled overflow finalizer sweep sweep-exit sweep-unhandled threads mutex condition static-init thread-overflow; do
+for program in output process process-path spawn spawn-missing clone identity-hash-spread memory heap lines flush pending pending-long-line raw-keys signal-watch characters collector idle-collection scalars unhandled unhandled-hint unhandled-names exit exceptions escaped bigint bigint-churn bigint-negative-exponent files listing null null-wild null-unhandled overflow finalizer sweep sweep-exit sweep-unhandled threads mutex condition static-init thread-overflow; do
     expect_status 0 "links ${program} with libghul" \
         "${tool}" "${libghul_tests}/${program}.ll" support.o -o "${program}"
 done
@@ -356,6 +356,12 @@ check "a program's hint follows a backtrace with no files or lines" \
     "${status} $(cat unhandled-hint.err)"
 
 status=0
+./unhandled-names 2>unhandled-names.err || status=$?
+check "a backtrace leaves out the marks in names the compiler made, and keeps an operator's" \
+    "134 $(printf 'Unhandled exception. Test.Failure: it broke\n   at Test.$\n   at Thing.get_size\n   at run.closure.1\n   at generic[string]\n   at entry')" \
+    "${status} $(cat unhandled-names.err)"
+
+status=0
 ./finalizer >finalizer.out || status=$?
 check "an unreachable object's finalizer runs once the collector has run" \
     "0 finalized" "${status} $(cat finalizer.out)"
@@ -396,7 +402,7 @@ status=0
 check "an exception that passes every landing pad is unhandled, with 134" 134 "${status}"
 check "the landing pads it passed ran first" "$(printf 'catch: pass\nfinally')" "$(cat escaped.out)"
 check "and it is reported, with the frame it was thrown from" \
-    "$(printf 'Unhandled exception. Test.Escaped: got out\n   at $ghul_entry')" "$(cat escaped.err)"
+    "$(printf 'Unhandled exception. Test.Escaped: got out\n   at entry')" "$(cat escaped.err)"
 
 # Every bigint operation, against what the Wasm target's loader answers for
 # the same operations.
@@ -457,7 +463,7 @@ status=0
 sh -c './null-wild 2>null-wild.err; exit $?' 2>/dev/null || status=$?
 check "a fault away from null is not a null reference" 139 "${status}"
 check "a fault away from null is reported, with the frame it happened in" \
-    "$(printf 'Fatal error. SIGSEGV: invalid memory access at address 0x10000000000\n   at $ghul_entry')" \
+    "$(printf 'Fatal error. SIGSEGV: invalid memory access at address 0x10000000000\n   at entry')" \
     "$(head -n 2 null-wild.err)"
 
 # Threads: the collector and the unwinder with eight threads running, a
