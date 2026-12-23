@@ -392,8 +392,8 @@ check "a program's hint follows a backtrace with no files or lines" \
 
 status=0
 ./unhandled-names 2>unhandled-names.err || status=$?
-check "a backtrace leaves out the marks in names the compiler made, and keeps an operator's" \
-    "134 $(printf 'Unhandled exception. Test.Failure: it broke\n   at Test.$\n   at Thing.get_size\n   at run.closure.1\n   at generic[string]\n   at entry')" \
+check "a backtrace leaves out the marks and numbers in names the compiler made, and keeps an operator's" \
+    "134 $(printf 'Unhandled exception. Test.Failure: it broke\n   at Test.$\n   at Thing.get_size\n   at run.closure\n   at generic[string]\n   at entry')" \
     "${status} $(cat unhandled-names.err)"
 
 status=0
