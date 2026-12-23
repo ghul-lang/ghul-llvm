@@ -28,6 +28,13 @@
 
 static struct backtrace_state *state;
 
+/* Text the program defines for a report in which no frame has a file and line,
+   ending in a newline; a program need not define it. */
+extern const char $ghul_backtrace_hint[] __attribute__((weak));
+
+/* Whether any frame of the report had a file and line. */
+static int had_lines;
+
 static void write_error(const char *text, size_t length) {
     while (length > 0) {
         ssize_t written = write(2, text, length);
@@ -93,6 +100,7 @@ static void write_frame(const char *name, const char *file, int line) {
         write_text(file);
         write_text(":line ");
         write_number((uintptr_t)line);
+        had_lines = 1;
     }
 
     write_text("\n");
@@ -151,6 +159,8 @@ static void write_frames(unw_cursor_t *cursor, int exact) {
     uintptr_t more = 0;
     int leading = 1;
 
+    had_lines = 0;
+
     do {
         unw_word_t ip;
 
@@ -197,6 +207,10 @@ static void write_frames(unw_cursor_t *cursor, int exact) {
         write_text("   ... ");
         write_number(more);
         write_text(" more frames\n");
+    }
+
+    if (named > 0 && !had_lines && $ghul_backtrace_hint) {
+        write_text($ghul_backtrace_hint);
     }
 }
 
