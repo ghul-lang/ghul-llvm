@@ -80,6 +80,12 @@ references by scanning the stack. This option records them instead, in a
 linked list of frames that the collector reads. You can use it only for a
 statically linked executable.
 
+The option is experimental, and off by default. `ghul-llvm` refuses it together
+with `--dynamic`, `--parallel-gc`, a whole object file or a cell. The build
+also fails if the module has a thread-local global that can hold a reference,
+or a function that holds references in a block of the stack whose size isn't
+fixed.
+
 After it optimizes the module, `ghul-llvm` gives a frame to each function that
 holds a reference across a call that can collect. It stores the references in
 the frame, and restores the list when the function returns or catches an
@@ -113,7 +119,7 @@ an object, so the collector has to check that it is in its heap.
 A program can hold a reference as an integer and compute with it. `ghul-llvm`
 records the pointer or the word it was computed from. It refuses a function
 that chooses between parts of references, or that puts one together from parts
-it read separately, because nothing the function holds shows which object a
+it read separately, because the function doesn't hold anything that shows which object a
 part belongs to. A global keeps an object only if its type has a
 pointer in it.
 
