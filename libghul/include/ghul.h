@@ -204,6 +204,18 @@ extern _Atomic bool $ghul_threads_started;
 int32_t $ghul_foreign_call_begin(void **saved);
 void $ghul_foreign_call_end(int32_t entered);
 
+/* --- Forking --------------------------------------------------------------- */
+
+/*
+ * A program that calls fork calls the first of these before it, and then the
+ * second in the parent and the third in the child, so the collector's own
+ * threads are stopped around the fork and started again on both sides of it.
+ * A program that calls exec at once in the child needs none of them.
+ */
+void $ghul_before_fork(void);
+void $ghul_after_fork_in_parent(void);
+void $ghul_after_fork_in_child(void);
+
 /* --- Exceptions --------------------------------------------------------- */
 
 /*

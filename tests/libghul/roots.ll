@@ -3,7 +3,7 @@
 ; everything unreachable overwritten, and reads the marker back. Exits with
 ; the number of the first check that fails, or 0.
 
-declare ptr @"$ghul_alloc"(i64) "ghul-collects"
+declare ptr @"$ghul_alloc"(i64) nofree nounwind allockind("alloc,uninitialized") allocsize(0) "alloc-family"="ghul_gc" "ghul-collects"
 declare void @"$ghul_throw"(ptr) noreturn
 declare i32 @"$ghul_personality"(...)
 declare void @"$ghul_host_flush"(i32)
@@ -262,8 +262,73 @@ caught:
   ret i1 %ok
 }
 
+; 9: an address held as an integer past the end of its object, one held with
+; its low bits cleared, and one held in two halves.
+define i1 @check_computed(i64 %offset) noinline {
+  %a = call ptr @make(i64 90)
+  %b = call ptr @make(i64 91)
+  %c = call ptr @make(i64 92)
+  %a_word = ptrtoint ptr %a to i64
+  %a_far = add i64 %a_word, %offset
+  %b_word = ptrtoint ptr %b to i64
+  %b_page = and i64 %b_word, -65536
+  %b_rest = and i64 %b_word, 65535
+  %b_small = trunc i64 %b_rest to i32
+  %c_word = ptrtoint ptr %c to i64
+  %c_low = trunc i64 %c_word to i32
+  %c_shifted = lshr i64 %c_word, 32
+  %c_high = trunc i64 %c_shifted to i32
+  call void @churn()
+  %a_back = sub i64 %a_far, %offset
+  %a_again = inttoptr i64 %a_back to ptr
+  %b_wide = zext i32 %b_small to i64
+  %b_back = or i64 %b_page, %b_wide
+  %b_again = inttoptr i64 %b_back to ptr
+  %c_wide_low = zext i32 %c_low to i64
+  %c_wide_high = zext i32 %c_high to i64
+  %c_up = shl i64 %c_wide_high, 32
+  %c_back = or i64 %c_up, %c_wide_low
+  %c_again = inttoptr i64 %c_back to ptr
+  %x = call i1 @holds(ptr %a_again, i64 90)
+  %y = call i1 @holds(ptr %b_again, i64 91)
+  %z = call i1 @holds(ptr %c_again, i64 92)
+  %xy = and i1 %x, %y
+  %ok = and i1 %xy, %z
+  ret i1 %ok
+}
+
+; 10: a pointer made from an integer, past the end of its object.
+define i1 @check_made(i64 %offset) noinline {
+  %a = call ptr @make(i64 100)
+  %word = ptrtoint ptr %a to i64
+  %far = add i64 %word, %offset
+  %pointer = inttoptr i64 %far to ptr
+  call void @churn()
+  %back = sub i64 0, %offset
+  %again = getelementptr i8, ptr %pointer, i64 %back
+  %ok = call i1 @holds(ptr %again, i64 100)
+  ret i1 %ok
+}
+
+; 11: an object only one global ever holds, which the optimiser makes a global
+; of bytes, holding the only reference to another.
+@holder = internal global ptr null
+
+define i1 @check_holder() noinline {
+  %holder = load ptr, ptr @holder
+  %at = getelementptr i8, ptr %holder, i64 8
+  %object = load ptr, ptr %at
+  %ok = call i1 @holds(ptr %object, i64 110)
+  ret i1 %ok
+}
+
 define i32 @"$ghul_entry"() {
 entry:
+  %holder = call ptr @"$ghul_alloc"(i64 24)
+  store ptr %holder, ptr @holder
+  %held = call ptr @make(i64 110)
+  %holder_at = getelementptr i8, ptr %holder, i64 8
+  store ptr %held, ptr %holder_at
   %r1 = call i1 @check_value()
   br i1 %r1, label %c2, label %f1
 c2:
@@ -286,7 +351,16 @@ c7:
   br i1 %r7, label %c8, label %f7
 c8:
   %r8 = call i1 @check_null()
-  br i1 %r8, label %good, label %f8
+  br i1 %r8, label %c9, label %f8
+c9:
+  %r9 = call i1 @check_computed(i64 1048576)
+  br i1 %r9, label %c10, label %f9
+c10:
+  %r10 = call i1 @check_made(i64 1048576)
+  br i1 %r10, label %c11, label %f10
+c11:
+  %r11 = call i1 @check_holder()
+  br i1 %r11, label %good, label %f11
 good:
   ret i32 0
 f1:
@@ -305,4 +379,10 @@ f7:
   ret i32 7
 f8:
   ret i32 8
+f9:
+  ret i32 9
+f10:
+  ret i32 10
+f11:
+  ret i32 11
 }

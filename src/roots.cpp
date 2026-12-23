@@ -35,6 +35,9 @@ constexpr const char *NO_ALLOCATE = "ghul-no-allocate";
 // On the function that collects.
 constexpr const char *COLLECTS = "ghul-collects";
 
+// On a global whose type, as the program gave it, has no reference in it.
+constexpr const char *NO_REFERENCES = "ghul-no-references";
+
 bool fail(const Twine &message) {
     errs() << "ghul-llvm: " << message << "\n";
     return false;
@@ -232,7 +235,7 @@ private:
 
         for (GlobalVariable &global : module.globals()) {
             if (global.isDeclaration() || global.isConstant() || &global == top || global.getName().starts_with("llvm.") ||
-                !holds_pointer(global.getValueType())) {
+                global.hasAttribute(NO_REFERENCES)) {
                 continue;
             }
 
@@ -399,13 +402,40 @@ private:
         return found == joined.end() ? base : found->second;
     }
 
-    // Integers and vectors of integers that can be a reference in transit:
-    // read from memory, or made from a pointer, and moved unchanged to
-    // memory or back to a pointer. The optimiser copies a struct this way.
-    DenseSet<Value *> carriers;
+    // Integers that can be a reference, or part of one, on its way to memory
+    // or back to a pointer, each with the values that have to be recorded
+    // for it to be usable. The optimiser copies a struct through integers,
+    // and a program can compute an address as one. An integer that is
+    // computed keeps what it was computed from, since it may no longer point
+    // into the object itself.
+    DenseMap<Value *, SmallVector<Value *, 2>> carriers;
 
+    // Whether a value of this type is wide enough to be a whole reference.
     bool can_carry(Type *type) const {
+        if (type->isAggregateType()) {
+            return any_of(type->subtypes(), [&](Type *part) { return can_carry(part); }) ||
+                   (type->isArrayTy() && can_carry(type->getArrayElementType()));
+        }
+
         return type->isIntOrIntVectorTy() && layout.getTypeSizeInBits(type).getFixedValue() >= 64;
+    }
+
+    static bool is_integer(const Value *value) {
+        Type *type = value->getType();
+        return type->isIntOrIntVectorTy() || type->isAggregateType();
+    }
+
+    // Whether `user` computes its result from its operands and nothing else.
+    static bool computes(const Value *value) {
+        if (isa<BinaryOperator>(value) || isa<TruncInst>(value) || isa<ZExtInst>(value) || isa<SExtInst>(value) ||
+            isa<BitCastInst>(value) || isa<FreezeInst>(value) || isa<PtrToIntInst>(value) || isa<PtrToAddrInst>(value) ||
+            isa<InsertElementInst>(value) || isa<ExtractElementInst>(value) || isa<ShuffleVectorInst>(value) ||
+            isa<InsertValueInst>(value) || isa<ExtractValueInst>(value)) {
+            return true;
+        }
+
+        auto *intrinsic = dyn_cast<IntrinsicInst>(value);
+        return intrinsic && !intrinsic->getType()->isVoidTy() && intrinsic->doesNotAccessMemory();
     }
 
     // Whether `user` passes `value` on without computing with it.
@@ -416,76 +446,145 @@ private:
             return true;
         }
 
-        // Half of a wider integer, or two halves put together.
+        // Part of a wider integer, or parts put together.
         auto *binary = dyn_cast<BinaryOperator>(user);
-        return binary && binary->getType()->getScalarSizeInBits() > 64 &&
-               (binary->getOpcode() == Instruction::LShr || binary->getOpcode() == Instruction::Shl || binary->getOpcode() == Instruction::Or);
+        return binary && (binary->getOpcode() == Instruction::LShr || binary->getOpcode() == Instruction::Shl ||
+                          binary->getOpcode() == Instruction::Or);
     }
 
-    void find_carriers(Function &function) {
+    // Returns false if part of a reference is chosen between, and so held
+    // where nothing recorded shows which object it is part of.
+    bool find_carriers(Function &function) {
         carriers.clear();
 
-        DenseSet<Value *> from, to;
+        DenseSet<Value *> from, addresses, reach;
         SmallVector<Value *, 32> pending;
 
-        auto start = [&](Value *value) {
-            if (from.insert(value).second) {
+        auto start = [&](DenseSet<Value *> &found, Value *value) {
+            if (is_integer(value) && found.insert(value).second) {
                 pending.push_back(value);
             }
         };
 
         for (Argument &argument : function.args()) {
             if (can_carry(argument.getType())) {
-                start(&argument);
+                start(from, &argument);
             }
         }
 
         for (Instruction &instruction : instructions(function)) {
-            if (isa<PtrToIntInst>(instruction) ||
+            if (isa<PtrToIntInst>(instruction) || isa<PtrToAddrInst>(instruction) ||
                 ((isa<LoadInst>(instruction) || isa<CallBase>(instruction)) && can_carry(instruction.getType()))) {
-                start(&instruction);
+                start(from, &instruction);
             }
         }
 
         while (!pending.empty()) {
             for (User *user : pending.pop_back_val()->users()) {
                 if (moves(user)) {
-                    start(user);
+                    start(from, user);
                 }
             }
         }
 
-        auto end = [&](Value *value) {
-            if (from.contains(value) && to.insert(value).second) {
-                pending.push_back(value);
-            }
-        };
-
         for (Instruction &instruction : instructions(function)) {
+            if (isa<PtrToIntInst>(instruction) || isa<PtrToAddrInst>(instruction)) {
+                start(addresses, &instruction);
+            }
+        }
+
+        while (!pending.empty()) {
+            for (User *user : pending.pop_back_val()->users()) {
+                if (computes(user) || isa<PHINode>(user) || isa<SelectInst>(user)) {
+                    start(addresses, user);
+                }
+            }
+        }
+
+        // Back from where one is used: through moves alone from memory, and
+        // through any computation from a pointer.
+        for (Instruction &instruction : instructions(function)) {
+            Value *stored = nullptr;
+
             if (auto *store = dyn_cast<StoreInst>(&instruction)) {
-                end(store->getValueOperand());
-            } else if (isa<IntToPtrInst>(instruction)) {
-                end(instruction.getOperand(0));
+                stored = store->getValueOperand();
+            } else if (isa<ReturnInst>(instruction) && instruction.getNumOperands() == 1) {
+                stored = instruction.getOperand(0);
+            }
+
+            if (stored && from.contains(stored)) {
+                start(reach, stored);
             }
         }
 
         while (!pending.empty()) {
             if (auto *user = dyn_cast<Instruction>(pending.pop_back_val()); user && moves(user)) {
                 for (Value *operand : user->operands()) {
-                    end(operand);
+                    if (from.contains(operand)) {
+                        start(reach, operand);
+                    }
                 }
             }
         }
 
-        for (Value *value : to) {
-            if (can_carry(value->getType())) {
-                carriers.insert(value);
+        for (Instruction &instruction : instructions(function)) {
+            if (isa<IntToPtrInst>(instruction)) {
+                start(reach, instruction.getOperand(0));
             }
         }
+
+        while (!pending.empty()) {
+            Value *value = pending.pop_back_val();
+
+            if (computes(value) || isa<PHINode>(value) || isa<SelectInst>(value)) {
+                for (Value *operand : cast<Instruction>(value)->operands()) {
+                    if (!isa<Constant>(operand)) {
+                        start(reach, operand);
+                    }
+                }
+            }
+        }
+
+        for (Value *value : reach) {
+            SmallPtrSet<Value *, 8> seen{value};
+            SmallVector<Value *, 2> &sources = carriers[value];
+            SmallVector<Value *, 8> parts{value};
+
+            while (!parts.empty()) {
+                Value *part = parts.pop_back_val();
+
+                if (part->getType()->isPtrOrPtrVectorTy()) {
+                    sources.push_back(part);
+                } else if (computes(part)) {
+                    for (Value *operand : cast<Instruction>(part)->operands()) {
+                        if (!isa<Constant>(operand) && (is_integer(operand) || operand->getType()->isPtrOrPtrVectorTy()) &&
+                            seen.insert(operand).second) {
+                            parts.push_back(operand);
+                        }
+                    }
+                } else if (can_carry(part->getType())) {
+                    sources.push_back(part);
+                } else if (addresses.contains(part) && !part->getType()->isIntegerTy(1)) {
+                    return fail(function.getName() + " chooses between parts of references, which the collector written in ghūl cannot follow");
+                }
+            }
+        }
+
+        return true;
     }
 
     // Adds what has to be recorded for `value` to be usable.
     void use(Value *value, Live &live) const {
+        if (auto found = carriers.find(value); found != carriers.end()) {
+            for (Value *source : found->second) {
+                record(source, live);
+            }
+        } else if (holds_pointer(value->getType())) {
+            record(value, live);
+        }
+    }
+
+    void record(Value *value, Live &live) const {
         Value *base = base_of(value);
 
         if (!isa<Instruction>(base) && !isa<Argument>(base)) {
@@ -500,8 +599,17 @@ private:
             return;
         }
 
-        if (holds_pointer(base->getType()) || carriers.contains(base)) {
-            live.insert(base);
+        live.insert(base);
+
+        // A pointer made from an integer may not point into the object.
+        if (auto *made = dyn_cast<IntToPtrInst>(base)) {
+            if (auto found = carriers.find(made->getOperand(0)); found != carriers.end()) {
+                for (Value *source : found->second) {
+                    if (!live.contains(base_of(source))) {
+                        record(source, live);
+                    }
+                }
+            }
         }
     }
 
@@ -685,7 +793,9 @@ private:
         }
 
         add_bases(function);
-        find_carriers(function);
+        if (!find_carriers(function)) {
+            return false;
+        }
 
         Values values = held_across_calls(function);
         SmallVector<AllocaInst *, 8> locals;
@@ -806,6 +916,14 @@ private:
 } // namespace
 
 bool keep_collector_calls(Module &module) {
+    // Asked before optimisation, which can turn an object that only one
+    // global ever holds into a global of bytes, and a struct into words.
+    for (GlobalVariable &global : module.globals()) {
+        if (!holds_pointer(global.getValueType())) {
+            global.addAttribute(NO_REFERENCES);
+        }
+    }
+
     bool found = false;
 
     for (Function &function : module) {
