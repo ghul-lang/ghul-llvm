@@ -349,10 +349,11 @@ expect_status 1 "refuses a collector that can allocate" \
 grep -qF 'helper is part of the collector, and calls $ghul_alloc_atomic' stderr &&
     grep -qF 'sweep is part of the collector, and makes a call through a pointer' stderr &&
     pass "says what the collector must not call" || fail "did not say what the collector must not call"
-expect_status 1 "refuses a function that chooses between parts of references" \
+expect_status 1 "refuses functions that hold a reference in parts" \
     "${tool}" -O0 --collector=ghul "${libghul_tests}/roots-parts.ll" -o roots-parts
 grep -qF 'choose chooses between parts of references' stderr &&
-    pass "says which function chooses between parts" || fail "did not say which function chooses between parts"
+    grep -qF 'assemble puts a reference together from parts' stderr &&
+    pass "says which functions hold a reference in parts" || fail "did not say which functions hold a reference in parts"
 expect_status 1 "refuses --collector=ghul for a program with no collector" \
     "${tool}" --collector=ghul "${libghul_tests}/collector.ll" support.o -o no-collector
 expect_status 2 "refuses an unknown collector" \

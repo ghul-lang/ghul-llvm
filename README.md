@@ -105,9 +105,17 @@ The collector declares these functions, and `ghul-llvm` defines them:
 | `ptr $ghul_root_frame()` | the newest frame: a pointer to the one before it, the number of words that follow, then the words |
 | `ptr $ghul_root_table()` | the globals that can hold a reference, each as an address and a number of words |
 | `i64 $ghul_root_count()` | how many globals the table has |
+| `void $ghul_run_finalizer(finalizer, object)` | calls the finalizer with the object |
 
 A word in a frame or a global can hold any value, including an address inside
 an object, so the collector has to check that it is in its heap.
+
+A program can hold a reference as an integer and compute with it. `ghul-llvm`
+records the pointer or the word it was computed from. It refuses a function
+that chooses between parts of references, or that puts one together from parts
+it read separately, because nothing the function holds shows which object a
+part belongs to. A global keeps an object only if its type has a
+pointer in it.
 
 The module defines the functions in `libghul/src/collector.h`, and the
 functions in "What libghul provides" that allocate, start threads, or enter and

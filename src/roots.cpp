@@ -96,10 +96,16 @@ public:
             return false;
         }
 
+        bool good = true;
+
         for (Function &function : module) {
-            if (!function.isDeclaration() && !collector.contains(&function) && !add_to(function)) {
-                return false;
+            if (!function.isDeclaration() && !collector.contains(&function)) {
+                good &= add_to(function);
             }
+        }
+
+        if (!good) {
+            return false;
         }
 
         if (verbose) {
@@ -452,6 +458,27 @@ private:
                           binary->getOpcode() == Instruction::Or);
     }
 
+    // Whether `value` is the upper half of an address, read or received as an
+    // integer too narrow to be a reference.
+    //
+    // What this does not find is a reference copied from one place in memory
+    // to another as two halves, both of them held across a collection: they
+    // cannot be told from two small integers. The optimiser is not known to
+    // copy an aligned word that way.
+    bool is_high_part(Value *value) const {
+        auto *shift = dyn_cast<BinaryOperator>(value);
+
+        if (!shift || shift->getOpcode() != Instruction::Shl) {
+            return false;
+        }
+
+        auto *amount = dyn_cast<ConstantInt>(shift->getOperand(1));
+        auto *wide = dyn_cast<ZExtInst>(shift->getOperand(0));
+
+        return amount && amount->getValue().uge(32) && wide && !can_carry(wide->getOperand(0)->getType()) &&
+               (isa<LoadInst>(wide->getOperand(0)) || isa<CallBase>(wide->getOperand(0)) || isa<Argument>(wide->getOperand(0)));
+    }
+
     // Returns false if part of a reference is chosen between, and so held
     // where nothing recorded shows which object it is part of.
     bool find_carriers(Function &function) {
@@ -546,6 +573,10 @@ private:
         }
 
         for (Value *value : reach) {
+            if (is_high_part(value)) {
+                return fail(function.getName() + " puts a reference together from parts, which the collector written in ghūl cannot follow");
+            }
+
             SmallPtrSet<Value *, 8> seen{value};
             SmallVector<Value *, 2> &sources = carriers[value];
             SmallVector<Value *, 8> parts{value};
