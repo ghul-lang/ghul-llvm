@@ -261,5 +261,9 @@ _Unwind_Reason_Code $ghul_personality(int version, _Unwind_Action actions, uint6
 extern void *$ghul_make_null_reference(void) __attribute__((weak));
 
 _Noreturn __attribute__((cold, noinline)) void $ghul_throw_null_reference(void) {
-    $ghul_throw($ghul_make_null_reference ? $ghul_make_null_reference() : NULL);
+    $libghul_collector_hold();
+    void *exception = $ghul_make_null_reference ? $ghul_make_null_reference() : NULL;
+    $libghul_collector_release();
+
+    $ghul_throw(exception);
 }

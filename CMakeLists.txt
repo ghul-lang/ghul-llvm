@@ -73,6 +73,7 @@ add_executable(ghul-llvm
     src/main.cpp
     src/options.cpp
     src/polly.cpp
+    src/roots.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/backend_stubs.cpp"
 )
 

@@ -38,6 +38,7 @@ and shared libraries instead (below).
 | `-L <dir>`, `-l <name>` | where to look for libraries, and which to link (`lib<name>.a`, or with `--dynamic` the shared library `lib<name>.so`) |
 | `--sysroot=<dir>` | where the C runtime is; by default `lib/<triple>` beside `bin/` |
 | `--parallel-gc` | accepted, and does nothing: every link has the collector that marks with several threads (below) |
+| `--collector=<name>` | `default` for the collector that ships with the tool, or `ghul` for a program with its own collector (below) |
 | `--dynamic` | link dynamically against the system's glibc and shared libraries (below) |
 | `--find-library=<name>` | print the shared library `--dynamic` links for `-l<name>`, and exit |
 | `-v` | print the linker command line |
@@ -70,6 +71,64 @@ system call the thread is making, so a blocking call in C would fail with
 `EINTR`. With the patch, a collection leaves a thread that is in a call to
 foreign code running, and doesn't signal it. "Calls to foreign code" below
 describes how a program makes those calls.
+
+## A program with its own collector
+
+`--collector=ghul` builds a module that contains its own garbage collector,
+and links it without the one that ships with the tool. Boehm's collector finds
+references by scanning the stack. This option records them instead, in a
+linked list of frames that the collector reads. You can use it only for a
+statically linked executable.
+
+The option is experimental, and off by default. `ghul-llvm` refuses it together
+with `--dynamic`, `--parallel-gc`, a whole object file or a cell. The build
+also fails if the module has a thread-local global that can hold a reference,
+or a function that holds references in a block of the stack whose size isn't
+fixed.
+
+After it optimizes the module, `ghul-llvm` gives a frame to each function that
+holds a reference across a call that can collect. It stores the references in
+the frame, and restores the list when the function returns or catches an
+exception. An address inside an object, or just
+past the end of one, is stored with the object it came from. An integer that
+could be a reference on its way from one place in memory to another is stored
+too. Objects must not move, because the function doesn't read its references
+back from the frame.
+
+The module marks two kinds of function with LLVM string attributes:
+
+- `ghul-collects`: a call to this function can collect. `ghul-llvm` doesn't
+  inline it. A function that calls it can collect too, and so can a call
+  through a pointer or a call to most functions outside the module.
+- `ghul-no-allocate`: this function is part of the collector. The build fails
+  if it can reach an allocation, a throw, a call through a pointer, or a
+  function outside the module that `ghul-llvm` doesn't know to be safe.
+
+The collector declares these functions, and `ghul-llvm` defines them:
+
+| function | result |
+|---|---|
+| `ptr $ghul_root_frame()` | the newest frame: a pointer to the one before it, the number of words that follow, then the words |
+| `ptr $ghul_root_table()` | the globals that can hold a reference, each as an address and a number of words |
+| `i64 $ghul_root_count()` | how many globals the table has |
+| `void $ghul_run_finalizer(finalizer, object)` | calls the finalizer with the object |
+
+A word in a frame or a global can hold any value, including an address inside
+an object, so the collector has to check that it is in its heap.
+
+A program can hold a reference as an integer and compute with it. `ghul-llvm`
+records the pointer or the word it was computed from. It refuses a function
+that chooses between parts of references, or that puts one together from parts
+it read separately, because the function doesn't hold anything that shows which object a
+part belongs to. A global keeps an object only if its type has a
+pointer in it.
+
+The module defines the functions in `libghul/src/collector.h`, and the
+functions in "What libghul provides" that allocate, start threads, or enter and
+leave foreign code. libghul's own allocations go through
+`$libghul_collector_alloc` and `$libghul_collector_alloc_atomic`. Those two
+must not collect, because the C code that calls them holds references the
+frames don't show.
 
 ## Linking dynamically
 

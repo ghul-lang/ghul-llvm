@@ -52,6 +52,8 @@ constexpr const char *usage_text =
     "                        beside the directory ghul-llvm is in)\n"
     "  --parallel-gc         accepted, and does nothing: every link has the\n"
     "                        collector that marks with several threads\n"
+    "  --collector=<name>    default, or ghul where the module has the collector\n"
+    "                        written in ghul in it (see README.md)\n"
     "  --dynamic             link dynamically against the system's glibc and\n"
     "                        shared libraries (see README.md)\n"
     "  --find-library=<name> print the shared library --dynamic links for\n"
@@ -177,6 +179,15 @@ Parsed parse_options(int argc, char **argv) {
             options.libraries.push_back(value);
         } else if (arg == "--parallel-gc") {
             options.parallel_gc = true;
+        } else if (starts_with(arg, "--collector=")) {
+            std::string_view name = arg.substr(std::strlen("--collector="));
+
+            if (name != "default" && name != "ghul") {
+                parsed.exit_status = usage_error("unknown collector '" + std::string(name) + "': expected default or ghul");
+                return parsed;
+            }
+
+            options.ghul_collector = name == "ghul";
         } else if (arg == "--dynamic") {
             options.dynamic = true;
         } else if (starts_with(arg, "--find-library=")) {
@@ -232,6 +243,17 @@ Parsed parse_options(int argc, char **argv) {
 
     if (options.dynamic && options.emit != Emit::Executable) {
         parsed.exit_status = usage_error("--dynamic only applies to linking an executable");
+        return parsed;
+    }
+
+    if (options.ghul_collector && options.parallel_gc) {
+        parsed.exit_status = usage_error("--parallel-gc and --collector=ghul ask for different collectors");
+        return parsed;
+    }
+
+    if (options.ghul_collector &&
+        (options.dynamic || options.emit == Emit::Cell || options.emit == Emit::WholeObject)) {
+        parsed.exit_status = usage_error("--collector=ghul only applies to a statically linked executable");
         return parsed;
     }
 
