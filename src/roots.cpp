@@ -580,9 +580,15 @@ private:
             SmallPtrSet<Value *, 8> seen{value};
             SmallVector<Value *, 2> &sources = carriers[value];
             SmallVector<Value *, 8> parts{value};
+            bool joins_parts = false, chosen_part = false;
 
             while (!parts.empty()) {
                 Value *part = parts.pop_back_val();
+
+                if (auto *binary = dyn_cast<BinaryOperator>(part);
+                    binary && binary->getOpcode() == Instruction::Or && !isa<Constant>(binary->getOperand(1))) {
+                    joins_parts = true;
+                }
 
                 if (part->getType()->isPtrOrPtrVectorTy()) {
                     sources.push_back(part);
@@ -596,8 +602,14 @@ private:
                 } else if (can_carry(part->getType())) {
                     sources.push_back(part);
                 } else if (addresses.contains(part) && !part->getType()->isIntegerTy(1)) {
-                    return fail(function.getName() + " chooses between parts of references, which the collector written in ghūl cannot follow");
+                    chosen_part = true;
                 }
+            }
+
+            // On its own such a part is a number: what a union holds, read as
+            // an integer whichever variant it is.
+            if (joins_parts && chosen_part && can_carry(value->getType())) {
+                return fail(function.getName() + " chooses between parts of references, which the collector written in ghūl cannot follow");
             }
         }
 

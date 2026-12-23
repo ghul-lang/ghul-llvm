@@ -322,6 +322,27 @@ define i1 @check_holder() noinline {
   ret i1 %ok
 }
 
+; 12: what a union holds, a reference or a number, read as a number for either.
+define i1 @check_union(i1 %which, i32 %number) noinline {
+entry:
+  %slot = alloca i64
+  %object = call ptr @make(i64 120)
+  br i1 %which, label %reference, label %join
+reference:
+  %word = ptrtoint ptr %object to i64
+  %half = trunc i64 %word to i32
+  br label %join
+join:
+  %read = phi i32 [ %half, %reference ], [ %number, %entry ]
+  call void @churn()
+  store i32 %read, ptr %slot
+  %again = load i32, ptr %slot
+  %same = icmp eq i32 %again, %number
+  %held = call i1 @holds(ptr %object, i64 120)
+  %ok = and i1 %same, %held
+  ret i1 %ok
+}
+
 define i32 @"$ghul_entry"() {
 entry:
   %holder = call ptr @"$ghul_alloc"(i64 24)
@@ -360,7 +381,10 @@ c10:
   br i1 %r10, label %c11, label %f10
 c11:
   %r11 = call i1 @check_holder()
-  br i1 %r11, label %good, label %f11
+  br i1 %r11, label %c12, label %f11
+c12:
+  %r12 = call i1 @check_union(i1 false, i32 7)
+  br i1 %r12, label %good, label %f12
 good:
   ret i32 0
 f1:
@@ -385,4 +409,6 @@ f10:
   ret i32 10
 f11:
   ret i32 11
+f12:
+  ret i32 12
 }
