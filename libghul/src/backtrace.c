@@ -159,6 +159,8 @@ static void write_frames(unw_cursor_t *cursor, int exact) {
     uintptr_t more = 0;
     int leading = 1;
 
+    had_lines = 0;
+
     do {
         unw_word_t ip;
 
