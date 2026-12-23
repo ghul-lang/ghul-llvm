@@ -285,6 +285,7 @@ string objects when libghul asks.
 | `void $ghul_report_unhandled(void *exception)` | writes `Unhandled exception. <Type>: <message>` and a newline to stream 2 through `$ghul_host_write`; needed by a program that throws |
 | `void *$ghul_make_null_reference(void)` | the exception a read through null throws; a program that does not define it ends with SIGSEGV on one, as without libghul |
 | `void $ghul_thread_entry(void *action)` | calls `action`, a function value taking and answering nothing, on a thread `host.thread_start` started; an exception it lets escape is unhandled, so the program's thread type catches first; needed by a program that starts a thread |
+| `const char $ghul_backtrace_hint[]` | text ending in a newline, written after a backtrace in which no frame has a file and line; a program need not define it |
 | `void $ghul_exit_sweep(void)` | flushes and closes what the core library still holds open; called once as the program ends: on return from `$ghul_entry`, on exit, and after an unhandled exception is reported, before standard output is flushed; a program that keeps no such state need not define it |
 
 ### What libghul provides

@@ -180,7 +180,7 @@ libghul_tests="${tests}/libghul"
 expect_status 0 "builds the libghul tests' support object" \
     "${tool}" --emit=obj "${libghul_tests}/support.ll" -o support.o
 
-for program in output process process-path spawn spawn-missing clone identity-hash-spread memory heap lines flush pending pending-long-line raw-keys signal-watch characters collector idle-collection scalars unhandled exit exceptions escaped bigint bigint-churn bigint-negative-exponent files listing null null-wild null-unhandled overflow finalizer sweep sweep-exit sweep-unhandled threads mutex condition static-init thread-overflow; do
+for program in output process process-path spawn spawn-missing clone identity-hash-spread memory heap lines flush pending pending-long-line raw-keys signal-watch characters collector idle-collection scalars unhandled unhandled-hint exit exceptions escaped bigint bigint-churn bigint-negative-exponent files listing null null-wild null-unhandled overflow finalizer sweep sweep-exit sweep-unhandled threads mutex condition static-init thread-overflow; do
     expect_status 0 "links ${program} with libghul" \
         "${tool}" "${libghul_tests}/${program}.ll" support.o -o "${program}"
 done
@@ -348,6 +348,12 @@ check "output written before the exception is flushed" "before" "$(cat unhandled
 check "the program describes the exception, then the frames it was thrown through" \
     "$(printf 'Unhandled exception. Test.Failure: it broke\n   at Test.thrower')" \
     "$(cat unhandled.err)"
+
+status=0
+./unhandled-hint 2>unhandled-hint.err || status=$?
+check "a program's hint follows a backtrace with no files or lines" \
+    "134 $(printf 'Unhandled exception. Test.Failure: it broke\n   at Test.thrower\n   (a hint)')" \
+    "${status} $(cat unhandled-hint.err)"
 
 status=0
 ./finalizer >finalizer.out || status=$?
