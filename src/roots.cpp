@@ -22,6 +22,9 @@ constexpr const char *ROOT_TABLE = "$ghul_root_table";
 constexpr const char *ROOT_COUNT = "$ghul_root_count";
 constexpr const char *ROOT_FRAME = "$ghul_root_frame";
 
+// The collector's one call back into the program: `(finalizer, object)`.
+constexpr const char *RUN_FINALIZER = "$ghul_run_finalizer";
+
 // The newest frame: { the one before it, how many words follow, the words }.
 constexpr const char *FRAME_TOP = "$ghul_root_frame_top";
 constexpr uint64_t FRAME_HEADER = 16;
@@ -67,7 +70,7 @@ bool is_leaf(const Function &function) {
 // Functions outside the module that the collector may call.
 bool is_allowed_in_collector(const Function &function) {
     static const StringSet<> names = {"mmap", "munmap", "madvise", "mprotect", "write", "_exit", "abort", "getenv", "strtol", "memcpy", "memmove",
-                                      "memset", "memcmp", ROOT_TABLE, ROOT_COUNT, ROOT_FRAME};
+                                      "memset", "memcmp", "$libghul_out_of_memory", ROOT_TABLE, ROOT_COUNT, ROOT_FRAME};
 
     return names.contains(function.getName()) || function.hasFnAttribute(NO_ALLOCATE);
 }
@@ -259,6 +262,22 @@ private:
             builder.CreateRet(function->getReturnType()->isPointerTy() || !value->getType()->isPointerTy()
                                   ? value : builder.CreatePtrToInt(value, function->getReturnType()));
         };
+
+        if (Function *run = module.getFunction(RUN_FINALIZER); run && run->isDeclaration()) {
+            IRBuilder<> builder(BasicBlock::Create(context, "entry", run));
+            Value *finalizer = run->getArg(0), *object = run->getArg(1);
+
+            if (!finalizer->getType()->isPointerTy()) {
+                finalizer = builder.CreateIntToPtr(finalizer, pointer_type());
+            }
+
+            if (!object->getType()->isPointerTy()) {
+                object = builder.CreateIntToPtr(object, pointer_type());
+            }
+
+            builder.CreateCall(FunctionType::get(builder.getVoidTy(), {pointer_type()}, false), finalizer, {object});
+            builder.CreateRetVoid();
+        }
 
         define(ROOT_TABLE, [&](IRBuilder<> &) -> Value * { return table; });
         define(ROOT_COUNT, [&](IRBuilder<> &) -> Value * { return ConstantInt::get(word_type(), rows.size()); });
