@@ -467,6 +467,12 @@ appear only with debug information. libghul's own frames, those outside
 `main`, and `$ghul_entry` where another frame is inside it are left out, and
 past the hundredth frame the rest are counted.
 
+A name is written without the marks the compiler puts in a symbol: the
+`$global.` before a function outside every namespace, and a `$` before a
+letter, so `$global.run.$closure` is written `run.closure`. `$ghul_entry` is
+written `entry`. A `$` with no letter after it is an operator's name and is
+kept.
+
 The walk is libunwind's, from the frames still live when the report is made,
 seeded from the interrupted registers for a signal; the names come from the
 executable's own symbol table and debug information, read by libbacktrace.

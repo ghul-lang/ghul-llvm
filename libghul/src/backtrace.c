@@ -91,9 +91,44 @@ static void found_symbol(void *data, uintptr_t pc, const char *name, uintptr_t v
     ((frame *)data)->name = name;
 }
 
+static int is_letter(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+/*
+ * Writes a function's name without the marks the compiler puts in a symbol to
+ * keep it apart from C's and from the program's own names: the `$global.`
+ * before a function outside every namespace, and the `$` that starts a part
+ * of the name the compiler made, as in `run.$closure` and `Thing.$get_size`.
+ * A `$` with no letter after it is the operator of that name.
+ */
+static void write_name(const char *name) {
+    static const char global[] = "$global.";
+
+    if (!strcmp(name, "$ghul_entry")) {
+        write_text("entry");
+        return;
+    }
+
+    if (!strncmp(name, global, sizeof global - 1)) {
+        name += sizeof global - 1;
+    }
+
+    const char *start = name;
+
+    for (; *name; name++) {
+        if (*name == '$' && is_letter(name[1])) {
+            write_error(start, (size_t)(name - start));
+            start = name + 1;
+        }
+    }
+
+    write_error(start, (size_t)(name - start));
+}
+
 static void write_frame(const char *name, const char *file, int line) {
     write_text("   at ");
-    write_text(name ? name : "???");
+    write_name(name ? name : "???");
 
     if (file && line > 0) {
         write_text(" in ");
