@@ -139,7 +139,7 @@ flags=(
 
 objects=()
 
-for source in "${root}"/libghul/src/*.c; do
+for source in "${root}"/libghul/src/*.c "${root}"/libghul/src/boehm/*.c; do
     # The host has its own main.
     case "$(basename "${source}")" in
     main.c) continue ;;

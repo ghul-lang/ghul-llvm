@@ -3,9 +3,9 @@
  * the linker leaves it out of a program that has a main of its own, in C.
  */
 
+#include "collector.h"
 #include "internal.h"
 
-#include <gc.h>
 
 /* Defined in a program with functions that foreign code calls by name. */
 extern void $libghul_foreign_init(void) __attribute__((weak));
@@ -21,7 +21,7 @@ int main(int argc, char **argv) {
     /* The collector's marker threads start here rather than at the program's
        first pthread_create, which a ghūl program never calls. Under the
        single-threaded collector, starting them does nothing. */
-    GC_start_mark_threads();
+    $libghul_collector_start_markers();
 
     if ($libghul_foreign_init) {
         $libghul_foreign_init();

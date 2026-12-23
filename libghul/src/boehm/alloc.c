@@ -1,12 +1,18 @@
-/* Allocation from the garbage collected heap. */
+/*
+ * The Boehm collector: allocation from its heap, and the rest of what
+ * collector.h asks of a collector.
+ */
 
-#include "internal.h"
+#include "../collector.h"
+#include "../internal.h"
 
 #include <gc.h>
 #include <gc/gc_inline.h>
 #include <gc/gc_mark.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static void *checked(void *object) {
     if (!object) {
@@ -44,24 +50,6 @@ void *$ghul_clone(const void *object) {
     return copy;
 }
 
-int32_t $ghul_identity_hash(const void *object) {
-    /* The collector never moves an object, so its address is its identity
-       for as long as it lives. Objects of one size sit at a fixed stride, so
-       their addresses share their low bits, and a map picks a bucket from
-       the low bits of the hash: the address is put through MurmurHash3's
-       64-bit finaliser, which leaves every bit of the result depending on
-       every bit of the address. */
-    uint64_t x = (uint64_t)(uintptr_t)object;
-
-    x ^= x >> 33;
-    x *= UINT64_C(0xff51afd7ed558ccd);
-    x ^= x >> 33;
-    x *= UINT64_C(0xc4ceb9fe1a85ec53);
-    x ^= x >> 33;
-
-    return (int32_t)(uint32_t)x;
-}
-
 static void run_finalizer(void *object, void *finalizer) {
     ((void (*)(void *))finalizer)(object);
 }
@@ -89,4 +77,55 @@ void $ghul_host_gc_set_free_space_divisor(int32_t divisor) {
     if (divisor > 0) {
         GC_set_free_space_divisor((GC_word)divisor);
     }
+}
+
+/* Defined only by the collector built with marker threads, and declared by
+   gc.h only for a program built for threads, which libghul is not. */
+extern void GC_set_markers_count(unsigned markers) __attribute__((weak));
+
+/*
+ * Under the collector built with marker threads, at most four markers unless
+ * GC_MARKERS says otherwise: more than four gained little on the heaps
+ * measured, and each costs a thread.
+ */
+void $libghul_collector_start(void) {
+    if (GC_set_markers_count && !getenv("GC_MARKERS")) {
+        long processors = sysconf(_SC_NPROCESSORS_ONLN);
+
+        GC_set_markers_count(processors < 1 ? 1 : processors > 4 ? 4 : (unsigned)processors);
+    }
+
+    GC_INIT();
+}
+
+void $libghul_collector_start_markers(void) {
+    GC_start_mark_threads();
+}
+
+void *$libghul_collector_alloc(size_t size) {
+    return GC_MALLOC(size);
+}
+
+void *$libghul_collector_alloc_atomic(size_t size) {
+    return GC_MALLOC_ATOMIC(size);
+}
+
+void *$libghul_collector_realloc(void *memory, size_t size) {
+    return GC_REALLOC(memory, size);
+}
+
+void *$libghul_collector_alloc_root(size_t size) {
+    return GC_MALLOC_UNCOLLECTABLE(size);
+}
+
+void $libghul_collector_free(void *memory) {
+    GC_FREE(memory);
+}
+
+size_t $libghul_collector_bytes_since_collection(void) {
+    return GC_get_bytes_since_gc();
+}
+
+bool $libghul_collector_try_collect(int (*stop)(void)) {
+    return GC_try_to_collect(stop) != 0;
 }

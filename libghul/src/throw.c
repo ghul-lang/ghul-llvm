@@ -11,9 +11,9 @@
  * a landing pad, the raise returns, and the exception is unhandled.
  */
 
+#include "collector.h"
 #include "internal.h"
 
-#include <gc.h>
 #include <setjmp.h>
 #include <unwind.h>
 #include <unistd.h>
@@ -39,7 +39,7 @@ _Noreturn void $ghul_throw(void *exception) {
      * From the collected heap, so the exception it holds stays reachable
      * while the unwinder holds only the header.
      */
-    header *raised = GC_MALLOC(sizeof(header));
+    header *raised = $libghul_collector_alloc(sizeof(header));
 
     if (!raised) {
         $libghul_fail("Out of memory.\n");

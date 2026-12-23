@@ -5,13 +5,13 @@
  * state it keeps whether or not it starts threads.
  *
  * The collector does not scan thread-local storage, so the slot is a block
- * from GC_MALLOC_UNCOLLECTABLE, which it does scan, freed as a thread ends.
+ * from $libghul_collector_alloc_root, which it does scan, freed as a thread ends.
  */
 
+#include "collector.h"
 #include "internal.h"
 
 #include <errno.h>
-#include <gc.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <time.h>
@@ -22,7 +22,7 @@ static _Thread_local void **slot;
 
 void $libghul_thread_slot_end(void) {
     if (slot) {
-        GC_FREE(slot);
+        $libghul_collector_free(slot);
         slot = NULL;
     }
 }
@@ -33,7 +33,7 @@ void *$ghul_host_thread_state(void) {
 
 void $ghul_host_thread_set_state(void *state) {
     if (!slot) {
-        slot = GC_MALLOC_UNCOLLECTABLE(sizeof(void *));
+        slot = $libghul_collector_alloc_root(sizeof(void *));
 
         if (!slot) {
             $libghul_fail("Out of memory.\n");
@@ -54,7 +54,7 @@ typedef struct {
 
 void *$ghul_host_mutex_new(void) {
     /* Nothing in a mutex points into the heap. */
-    mutex *made = GC_MALLOC_ATOMIC(sizeof(mutex));
+    mutex *made = $libghul_collector_alloc_atomic(sizeof(mutex));
 
     if (!made) {
         $libghul_fail("Out of memory.\n");
@@ -110,7 +110,7 @@ typedef struct {
 
 void *$ghul_host_condition_new(void) {
     /* Nothing in a condition variable points into the heap. */
-    condition *made = GC_MALLOC_ATOMIC(sizeof(condition));
+    condition *made = $libghul_collector_alloc_atomic(sizeof(condition));
     pthread_condattr_t attributes;
 
     if (!made) {

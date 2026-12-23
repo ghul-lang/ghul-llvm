@@ -10,9 +10,9 @@
  * are arithmetic, and the bitwise operations act on two's complement.
  */
 
+#include "collector.h"
 #include "internal.h"
 
-#include <gc.h>
 #include <math.h>
 #include <string.h>
 #include <tommath.h>
@@ -20,11 +20,11 @@
 /* --- libtommath's allocator: digits in the collected heap --------------- */
 
 void *$libghul_mp_malloc(size_t size) {
-    return GC_MALLOC_ATOMIC(size);
+    return $libghul_collector_alloc_atomic(size);
 }
 
 void *$libghul_mp_calloc(size_t count, size_t size) {
-    void *memory = GC_MALLOC_ATOMIC(count * size);
+    void *memory = $libghul_collector_alloc_atomic(count * size);
 
     if (memory) {
         memset(memory, 0, count * size);
@@ -35,12 +35,12 @@ void *$libghul_mp_calloc(size_t count, size_t size) {
 
 void *$libghul_mp_realloc(void *memory, size_t old_size, size_t new_size) {
     (void)old_size;
-    return GC_REALLOC(memory, new_size);
+    return $libghul_collector_realloc(memory, new_size);
 }
 
 void $libghul_mp_free(void *memory, size_t size) {
     (void)size;
-    GC_FREE(memory);
+    $libghul_collector_free(memory);
 }
 
 /* --- Handles ------------------------------------------------------------ */
@@ -57,7 +57,7 @@ static void check(mp_err error) {
 
 /* A new handle holding zero. */
 static mp_int *fresh(void) {
-    mp_int *value = GC_MALLOC(sizeof(mp_int));
+    mp_int *value = $libghul_collector_alloc(sizeof(mp_int));
 
     if (!value) {
         $libghul_fail("Out of memory.\n");
@@ -360,7 +360,7 @@ static int integer_text(const uint16_t *chars, int32_t length, char *ascii) {
 }
 
 bool $ghul_host_bigint_is_integer_text(const uint16_t *chars, int32_t length) {
-    char *ascii = GC_MALLOC_ATOMIC((size_t)length + 1);
+    char *ascii = $libghul_collector_alloc_atomic((size_t)length + 1);
 
     if (!ascii) {
         $libghul_fail("Out of memory.\n");
@@ -370,7 +370,7 @@ bool $ghul_host_bigint_is_integer_text(const uint16_t *chars, int32_t length) {
 }
 
 void *$ghul_host_bigint_parse(const uint16_t *chars, int32_t length) {
-    char *ascii = GC_MALLOC_ATOMIC((size_t)length + 1);
+    char *ascii = $libghul_collector_alloc_atomic((size_t)length + 1);
 
     if (!ascii) {
         $libghul_fail("Out of memory.\n");
@@ -435,7 +435,7 @@ static char *radix_text(const mp_int *value, int radix, size_t *length) {
     }
 
     size_t capacity = (size_t)mp_count_bits(value) / (size_t)log2 + 3;
-    char *text = GC_MALLOC_ATOMIC(capacity);
+    char *text = $libghul_collector_alloc_atomic(capacity);
 
     if (!text) {
         $libghul_fail("Out of memory.\n");
@@ -529,7 +529,7 @@ void *$ghul_host_bigint_to_hex(const void *handle, bool upper) {
     mp_clear(&shown);
 
     /* Padded to `digits` with zeros, and one more digit to hold the sign. */
-    char *out = GC_MALLOC_ATOMIC(digits + 2);
+    char *out = $libghul_collector_alloc_atomic(digits + 2);
 
     if (!out) {
         $libghul_fail("Out of memory.\n");

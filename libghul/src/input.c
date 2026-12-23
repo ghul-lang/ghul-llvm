@@ -6,10 +6,10 @@
  * Threads share the input under one lock, held for the whole of each call.
  */
 
+#include "collector.h"
 #include "internal.h"
 
 #include <errno.h>
-#include <gc.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -447,9 +447,9 @@ static int stop_for_input(void) {
 bool $ghul_host_gc_collect_when_idle(void) {
     /* Giving up when input arrives means a request is never held behind
        a collection nobody asked for. */
-    if (GC_get_bytes_since_gc() < IDLE_COLLECTION_MINIMUM_BYTES) {
+    if ($libghul_collector_bytes_since_collection() < IDLE_COLLECTION_MINIMUM_BYTES) {
         return true;
     }
 
-    return GC_try_to_collect(stop_for_input) != 0;
+    return $libghul_collector_try_collect(stop_for_input);
 }
