@@ -129,3 +129,7 @@ size_t $libghul_collector_bytes_since_collection(void) {
 bool $libghul_collector_try_collect(int (*stop)(void)) {
     return GC_try_to_collect(stop) != 0;
 }
+
+/* It scans the stack, so it finds them. */
+void $libghul_collector_hold(void) {}
+void $libghul_collector_release(void) {}

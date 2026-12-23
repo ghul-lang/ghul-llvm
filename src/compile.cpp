@@ -1,5 +1,7 @@
 #include "compile.h"
 
+#include "roots.h"
+
 #include "llvm/Analysis/CGSCCPassManager.h"
 #include "llvm/Analysis/LoopAnalysisManager.h"
 #include "llvm/Bitcode/BitcodeWriter.h"
@@ -293,8 +295,28 @@ bool compile(const Options &options, llvm::SmallVectorImpl<char> &object, std::v
 
     auto machine = target_machine(options);
 
-    if (!machine || !set_target(options, *module, *machine) || !optimise(options, *module, *machine)) {
+    if (!machine || !set_target(options, *module, *machine)) {
         return false;
+    }
+
+    if (options.ghul_collector && !keep_collector_calls(*module)) {
+        return false;
+    }
+
+    if (!optimise(options, *module, *machine)) {
+        return false;
+    }
+
+    // After optimisation, so that it is not held back by the frames, and
+    // what a function holds is what its finished code holds.
+    if (options.ghul_collector) {
+        if (!add_roots(*module, options.verbose)) {
+            return false;
+        }
+
+        if (llvm::verifyModule(*module, &llvm::errs())) {
+            return fail("the IR is not valid after the roots were added");
+        }
     }
 
     switch (options.emit) {

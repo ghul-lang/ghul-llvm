@@ -48,6 +48,10 @@ struct Options {
     // has, so it changes nothing.
     bool parallel_gc = false;
 
+    // The module has the collector written in ghūl in it, so record its
+    // roots and link no other collector.
+    bool ghul_collector = false;
+
     // Link dynamically against the system's glibc and its shared libraries,
     // with the C runtime from lib/<arch>-unknown-linux-gnu, rather than
     // statically against musl.

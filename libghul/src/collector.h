@@ -41,4 +41,10 @@ size_t $libghul_collector_bytes_since_collection(void);
    through. Answers whether the collection finished. */
 bool $libghul_collector_try_collect(int (*stop)(void));
 
+/* Between these, nothing is collected. The exception for a read through null
+   is made while the callers of the function that read it hold references they
+   have had no reason to record. */
+void $libghul_collector_hold(void);
+void $libghul_collector_release(void);
+
 #endif

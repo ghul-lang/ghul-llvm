@@ -328,6 +328,36 @@ check "the parallel collector starts no markers where GC_MARKERS is 1" 1 \
 check "a link without --parallel-gc has the same collector" 4 \
     "$(threads_of env GC_MARKERS=4 ./characters)"
 
+# A program with a collector of its own: every function records what it holds
+# across a call that can collect. The test's collector collects at every
+# allocation and overwrites what is not recorded. Without the frames the
+# same programs have to fail, or they would show nothing.
+cc -std=c11 -O2 -Wall -Wextra -Werror -fno-pie -fno-stack-protector -U_FORTIFY_SOURCE \
+    -c "${libghul_tests}/roots-collector.c" -o roots-collector.o
+for level in 0 1 2 3; do
+    expect_status 0 "links a program with its own collector at -O${level}" \
+        "${tool}" "-O${level}" --collector=ghul "${libghul_tests}/roots.ll" roots-collector.o -o "roots-${level}"
+    status=0
+    timeout 60 "./roots-${level}" || status=$?
+    check "what a function holds across a collection is recorded at -O${level}" 0 "${status}"
+    status=0
+    ROOTS_IGNORE_FRAMES=1 timeout 60 "./roots-${level}" || status=$?
+    check "the collection at -O${level} reclaims what is not recorded" 1 "${status}"
+done
+expect_status 1 "refuses a collector that can allocate" \
+    "${tool}" --collector=ghul "${libghul_tests}/collector-allocates.ll" -o collector-allocates
+grep -qF 'helper is part of the collector, and calls $ghul_alloc_atomic' stderr &&
+    grep -qF 'sweep is part of the collector, and makes a call through a pointer' stderr &&
+    pass "says what the collector must not call" || fail "did not say what the collector must not call"
+expect_status 1 "refuses --collector=ghul for a program with no collector" \
+    "${tool}" --collector=ghul "${libghul_tests}/collector.ll" support.o -o no-collector
+expect_status 2 "refuses an unknown collector" \
+    "${tool}" --collector=other "${libghul_tests}/collector.ll" support.o -o no-collector
+expect_status 2 "refuses --collector=ghul with --dynamic" \
+    "${tool}" --collector=ghul --dynamic "${libghul_tests}/roots.ll" roots-collector.o -o no-collector
+expect_status 2 "refuses --collector=ghul for a cell" \
+    "${tool}" --collector=ghul --emit=cell "${libghul_tests}/roots.ll" -o no-collector
+
 # An idle collection runs to the end while standard input has nothing to
 # read, and gives up when it has.
 status=0
