@@ -1,5 +1,6 @@
 #include "compile.h"
 
+#include "no_allocate.h"
 #include "roots.h"
 
 #include "llvm/Analysis/CGSCCPassManager.h"
@@ -303,14 +304,24 @@ bool compile(const Options &options, llvm::SmallVectorImpl<char> &object, std::v
         return false;
     }
 
+    keep_no_allocate(*module);
+
     if (!optimise(options, *module, *machine)) {
+        return false;
+    }
+
+    // After optimisation, which removes the checks that cannot fail and the
+    // calls that turn out not to be through a pointer.
+    llvm::DenseSet<const llvm::Function *> no_allocate;
+
+    if (!stop_at_failed_checks(*module, no_allocate)) {
         return false;
     }
 
     // After optimisation, so that it is not held back by the frames, and
     // what a function holds is what its finished code holds.
     if (options.ghul_collector) {
-        if (!add_roots(*module, options.verbose)) {
+        if (!add_roots(*module, no_allocate, options.verbose)) {
             return false;
         }
 

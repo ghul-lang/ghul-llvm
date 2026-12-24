@@ -236,6 +236,14 @@ _Noreturn void $ghul_throw(void *exception);
 _Noreturn void $ghul_throw_null_reference(void);
 
 /*
+ * Reports that a check failed, on standard error, and ends the process with
+ * status 134, without allocating. `what` says what failed, in UTF-8.
+ * ghul-llvm calls it in place of the functions that throw, in code that must
+ * not allocate. A program can define its own.
+ */
+_Noreturn void $ghul_stop(const char *what);
+
+/*
  * The exception a landing pad was entered for, from the first value of its
  * landingpad instruction.
  */

@@ -182,9 +182,9 @@ static const char *symbol_name(uintptr_t pc) {
     return f.name;
 }
 
-/* The throw and libghul's own frames, above the frame that threw or faulted. */
+/* The throw or stop and libghul's own frames, above the frame that threw or faulted. */
 static int is_library_frame(const char *name) {
-    return name && (!strncmp(name, "$ghul_throw", 11) || !strncmp(name, "$libghul_", 9));
+    return name && (!strncmp(name, "$ghul_throw", 11) || !strcmp(name, "$ghul_stop") || !strncmp(name, "$libghul_", 9));
 }
 
 static int is_outermost(const char *name) {

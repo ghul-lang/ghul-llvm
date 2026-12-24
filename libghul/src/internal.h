@@ -30,6 +30,10 @@ void $libghul_output_immediate(void);
 void $libghul_write_backtrace(void);
 void $libghul_write_signal_backtrace(void *signal_context);
 
+/* What $ghul_stop does. The stack is the caller's, or the one a signal
+ * handler was handed. */
+_Noreturn void $libghul_stop_report(const char *what, void *signal_context);
+
 /* Writes everything still buffered for standard output. */
 void $libghul_flush_output(void);
 

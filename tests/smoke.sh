@@ -346,8 +346,8 @@ for level in 0 1 2 3; do
 done
 expect_status 1 "refuses a collector that can allocate" \
     "${tool}" --collector=ghul "${libghul_tests}/collector-allocates.ll" -o collector-allocates
-grep -qF 'helper is part of the collector, and calls $ghul_alloc_atomic' stderr &&
-    grep -qF 'sweep is part of the collector, and makes a call through a pointer' stderr &&
+grep -qF 'collect must not allocate, but calls helper, which calls $ghul_alloc_atomic' stderr &&
+    grep -qF 'sweep must not allocate, but makes a call through a pointer' stderr &&
     pass "says what the collector must not call" || fail "did not say what the collector must not call"
 expect_status 1 "refuses functions that hold a reference in parts" \
     "${tool}" -O0 --collector=ghul "${libghul_tests}/roots-parts.ll" -o roots-parts
@@ -362,6 +362,37 @@ expect_status 2 "refuses --collector=ghul with --dynamic" \
     "${tool}" --collector=ghul --dynamic "${libghul_tests}/roots.ll" roots-collector.o -o no-collector
 expect_status 2 "refuses --collector=ghul for a cell" \
     "${tool}" --collector=ghul --emit=cell "${libghul_tests}/roots.ll" -o no-collector
+
+# Code that must not allocate, in a program with the usual collector. The same
+# functions throw where other code calls them.
+stops() {
+    local level="$1" which="$2" description="$3" expected="$4"
+    status=0
+    STOP="${which}" sh -c "./stop-${level}; exit \$?" 2>stop.err || status=$?
+    check "${description} stops the program at -O${level}" "134 ${expected}" "${status} $(head -n 1 stop.err)"
+}
+for level in 0 2; do
+    expect_status 0 "links code that must not allocate at -O${level}" \
+        "${tool}" "-O${level}" "${libghul_tests}/stop.ll" support.o -o "stop-${level}"
+    status=0
+    "./stop-${level}" || status=$?
+    check "a check in a function that marked code also calls still throws at -O${level}" 0 "${status}"
+    stops "${level}" 1 "a check in a function that marked code calls" "Fatal error. Division by zero."
+    check "the report names the functions at -O${level}" "divide through marked" \
+        "$(sed -n 's/^   at \([^ ]*\).*/\1/p' stop.err | xargs)"
+    stops "${level}" 2 "an assertion with text" "Fatal error. Assertion failed: café is open"
+    stops "${level}" 3 "a test for null" "Fatal error. Null reference."
+    stops "${level}" 4 "a read through null that nothing tests" "Fatal error. Null reference."
+done
+expect_status 1 "refuses marked code that can allocate or throw" \
+    "${tool}" "${libghul_tests}/stop-refused.ll" support.o -o stop-refused
+for problem in 'allocates must not allocate, but calls between, which calls helper, which calls $ghul_alloc_atomic' \
+    'calls_pointer must not allocate, but makes a call through a pointer' \
+    'throws must not allocate, but throws an exception' \
+    'catches must not allocate, but has a check inside a try' \
+    'catches_assertion must not allocate, but has a check inside a try'; do
+    grep -qF "${problem}" stderr && pass "says: ${problem}" || fail "did not say: ${problem}"
+done
 
 # An idle collection runs to the end while standard input has nothing to
 # read, and gives up when it has.
