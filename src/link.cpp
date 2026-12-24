@@ -207,6 +207,10 @@ bool link(const Options &options, llvm::StringRef object, const char *argv0) {
         args.push_back("-l" + library);
     }
 
+    if (options.ghul_collector) {
+        args.push_back(in_sysroot("libghul-scan.a"));
+    }
+
     args.push_back(in_sysroot("libghul.a"));
     args.push_back(in_sysroot("libtommath.a"));
 

@@ -399,6 +399,10 @@ void $libghul_fault_init(void) {
     for (size_t i = 0; i < sizeof fatal_signals / sizeof fatal_signals[0]; i++) {
         struct sigaction handler = {.sa_sigaction = on_fault, .sa_flags = flags};
         sigemptyset(&handler.sa_mask);
+
+        /* A thread stopped for a collection has to be on its own stack, not
+           the one this handler runs on. */
+        sigaddset(&handler.sa_mask, SIGPWR);
         sigaction(fatal_signals[i], &handler, &previous[fatal_signals[i]]);
     }
 }
