@@ -166,6 +166,33 @@ threads, and that enter and leave foreign code, with these:
 - `$libghul_threads_before_fork` and `$libghul_threads_after_fork` go before
   and after a fork. Call the second one in both processes.
 
+### Marking with several threads
+
+libghul can start threads that help to mark, called markers. Work is ranges of
+memory to scan. Each range is two words: an address and a length in bytes. The
+thread that collects and every marker keep their own ranges, and share them
+through a queue in libghul with these functions, which don't allocate:
+
+| function | what it does |
+|---|---|
+| `int32_t $libghul_marking_start(int32_t wanted, uintptr_t flag, uintptr_t records, int64_t size)` | starts the markers the first time, and returns how many threads mark, including the one that collects |
+| `void $libghul_marking_begin(void)` | call it before the thread that collects starts to mark |
+| `int64_t $libghul_marking_share(uintptr_t ranges, int64_t count)` | gives ranges to the other threads, and returns how many it took |
+| `int64_t $libghul_marking_take(uintptr_t to)` | copies up to 32 ranges to `to` and returns how many; returns 0 when every thread has finished |
+
+`wanted` is how many threads should mark, or 0 to use as many as there are
+processors, up to four. Each marker gets a record of `size` bytes, starting at
+`records`, for the collector to use. libghul sets the 64-bit word at `flag`
+when a thread has run out of ranges, so read it while you mark, and call
+`$libghul_marking_share` when it isn't 0.
+
+Call `$libghul_marking_start` before you stop the program's threads, because
+starting a thread can take a lock.
+
+The collector defines `void $libghul_collector_mark(uintptr_t record, uintptr_t
+ranges, int64_t count)`. A marker calls it with ranges to scan, and it returns
+when that marker doesn't have any left. If the collector doesn't define it, the markers don't start.
+
 ### Recording references in frames
 
 After it optimizes the module, `ghul-llvm` gives a frame to each function that

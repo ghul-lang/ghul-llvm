@@ -27,6 +27,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "scan.h"
+
 /* The same signal Boehm's collector uses, so a program sees no difference. */
 #define STOP_SIGNAL SIGPWR
 
@@ -574,6 +576,7 @@ void $libghul_threads_after_fork(void) {
         }
 
         atomic_store(&waiting, 0);
+        $libghul_marking_after_fork();
         current->next = NULL;
         current->id = pthread_self();
         registered = current;

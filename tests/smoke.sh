@@ -375,6 +375,14 @@ done
 expect_status 0 "accepts a reference held in parts where the stack is scanned" \
     "${tool}" -O0 --collector=ghul --emit=obj <(sed 's/^define void @collect() /declare ptr @"$ghul_stack_low"()\ndefine ptr @low() {\n  %low = call ptr @"$ghul_stack_low"()\n  ret ptr %low\n}\n&/' "${libghul_tests}/roots-parts.ll") -o parts.o
 
+# The threads that help a collector to mark, without a collector.
+cc -std=c11 -D_GNU_SOURCE -O2 -Wall -Wextra -Werror -pthread -I "${root}/libghul/include" \
+    "${root}/libghul/src/scan/markers.c" "${libghul_tests}/markers.c" -o markers
+for threads in 1 2 4 8; do
+    expect_status 0 "${threads} thread(s) mark everything, and in the child of a fork" \
+        timeout 120 ./markers "${threads}" 2000 16
+done
+
 expect_status 1 "refuses a collector that can allocate" \
     "${tool}" --collector=ghul "${libghul_tests}/collector-allocates.ll" -o collector-allocates
 grep -qF 'collect must not allocate, but calls helper, which calls $ghul_alloc_atomic' stderr &&
