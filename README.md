@@ -180,7 +180,7 @@ through a queue in libghul with these functions, which don't allocate:
 | `int64_t $libghul_marking_share(uintptr_t ranges, int64_t count)` | gives ranges to the other threads, and returns how many it took |
 | `int64_t $libghul_marking_take(uintptr_t to)` | copies up to 32 ranges to `to` and returns how many; returns 0 when every thread has finished |
 
-`wanted` is how many threads should mark, or 0 for as many as there are
+`wanted` is how many threads should mark, or 0 to use as many as there are
 processors, up to four. Each marker gets a record of `size` bytes, starting at
 `records`, for the collector to use. libghul sets the 64-bit word at `flag`
 when a thread has run out of ranges, so read it while you mark, and call
@@ -191,8 +191,7 @@ starting a thread can take a lock.
 
 The collector defines `void $libghul_collector_mark(uintptr_t record, uintptr_t
 ranges, int64_t count)`. A marker calls it with ranges to scan, and it returns
-when that marker doesn't have any left. If the collector doesn't define it, no
-markers start.
+when that marker doesn't have any left. If the collector doesn't define it, the markers don't start.
 
 ### Recording references in frames
 
