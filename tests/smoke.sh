@@ -347,11 +347,13 @@ done
 
 # The same programs with a collector that asks for the stack, which has no
 # frames to read. Checks 9 and 10 hold only an address far from the object, or
-# only parts of one, which a scan can't find and optimized code doesn't do.
+# only parts of one, which a scan can't find. Nor can it always find the object
+# in check 2: optimized for ARM64, its loop holds only an address before it.
 cc -std=c11 -O2 -Wall -Wextra -Werror -fno-pie -fno-stack-protector -U_FORTIFY_SOURCE -DSCAN \
     -c "${libghul_tests}/roots-collector.c" -o scan-collector.o
 {
     sed -e '/ghul_root_frame"()$/d' -e 's/^@llvm.used = .*//' \
+        -e 's/call i1 @check_past_end(i32 4)/icmp eq i32 0, 0/' \
         -e 's/call i1 @check_computed(i64 1048576)/icmp eq i32 0, 0/' \
         -e 's/call i1 @check_made(i64 1048576)/icmp eq i32 0, 0/' "${libghul_tests}/roots.ll"
     sed -n -e '/^declare ptr @"$ghul_stack_low"/p' -e '/^@llvm.used/p' -e '/^declare void @scan_from/p' \

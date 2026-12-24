@@ -142,6 +142,29 @@ define i1 @check_vector() noinline {
   ret i1 %ok
 }
 
+; 6: a loop over the two words after an array's header, which collects before
+; it reads each.
+define i1 @check_loop(i64 %count) noinline {
+entry:
+  %object = call ptr @make(i64 60)
+  %start = getelementptr i8, ptr %object, i64 16
+  store i64 0, ptr %start
+  br label %next
+next:
+  %i = phi i64 [ 0, %entry ], [ %up, %next ]
+  %sum = phi i64 [ 0, %entry ], [ %total, %next ]
+  call void @churn()
+  %at = getelementptr inbounds i64, ptr %start, i64 %i
+  %found = load i64, ptr %at
+  %total = add i64 %sum, %found
+  %up = add nuw nsw i64 %i, 1
+  %more = icmp slt i64 %up, %count
+  br i1 %more, label %next, label %done
+done:
+  %ok = icmp eq i64 %total, 60
+  ret i1 %ok
+}
+
 ; Exits with 100 and the number of the register for one of those.
 define i32 @"$ghul_entry"() {
 entry:
@@ -159,7 +182,10 @@ c4:
   br i1 %r4, label %c5, label %f4
 c5:
   %r5 = call i1 @check_vector()
-  br i1 %r5, label %good, label %f5
+  br i1 %r5, label %c6, label %f5
+c6:
+  %r6 = call i1 @check_loop(i64 2)
+  br i1 %r6, label %good, label %f6
 good:
   ret i32 0
 f1:
@@ -173,4 +199,6 @@ f4:
   ret i32 4
 f5:
   ret i32 5
+f6:
+  ret i32 6
 }
