@@ -118,6 +118,54 @@ object. Run the script again after a change of LLVM's version.
 Objects that a word on the stack points at must not move, because the word
 might not be a reference.
 
+### Programs with threads
+
+A collector that scans the stack can support threads. libghul keeps a record
+of each thread and defines these functions, which don't allocate:
+
+| function | what it does |
+|---|---|
+| `void $libghul_threads_begin(uintptr_t cells)` | makes the calling thread the first one; call it once, before the first allocation |
+| `void $libghul_heap_lock(void)`, `void $libghul_heap_unlock(void)` | take and release the lock on the collector's data |
+| `void $libghul_threads_stop(void)`, `void $libghul_threads_resume(void)` | stop every other thread, and let them continue; call both with the lock held |
+| `uintptr_t $libghul_threads_next(uintptr_t record)` | returns the record of the next thread, or of the first one for 0; returns 0 after the last |
+| `uintptr_t $libghul_threads_current(void)` | returns the calling thread's record |
+| `void $libghul_threads_unmap(uintptr_t address, size_t length)` | returns memory to the system without taking a lock |
+
+A record starts with three words: `cells`, a value that belongs to the
+collector, and the lowest and highest addresses of the thread's stack. The
+lowest address is correct only while the thread is stopped, and the highest is
+the address after the last word. The registers of a stopped thread are on its
+stack, between those addresses.
+
+`$ghul_thread_cells()` returns the calling thread's `cells`. `ghul-llvm` puts a
+read of a thread-local variable in place of the call, so an allocator can use
+it to find free memory without taking the lock.
+
+While other threads are stopped, don't call a C function that can take a lock,
+such as `malloc`. A stopped thread might hold that lock.
+
+libghul stops a thread with the signal `SIGPWR`. It doesn't send the signal to
+a thread that is in a foreign call, so the signal doesn't interrupt that call.
+The thread waits if the call returns before the collection ends.
+
+A collector that supports threads defines the functions that start and join
+threads, and that enter and leave foreign code, with these:
+
+- `$libghul_thread_new` returns a record for a thread that hasn't started. Its
+  `cells` is 0 the first time libghul uses the record, and the collector
+  has to set it.
+- `$libghul_thread_start` and `$libghul_thread_join` start a thread with that
+  record, and wait for a thread to end.
+- `$libghul_thread_enter` runs when foreign code calls the program. If it
+  returns 3, libghul doesn't have a record for the thread yet: call
+  `$libghul_thread_register` with a new record.
+- `$libghul_thread_leave` runs when the program returns to foreign code. Give
+  it the value that `$libghul_thread_enter` or `$libghul_thread_register`
+  returned.
+- `$libghul_threads_before_fork` and `$libghul_threads_after_fork` go before
+  and after a fork. Call the second one in both processes.
+
 ### Recording references in frames
 
 After it optimizes the module, `ghul-llvm` gives a frame to each function that
