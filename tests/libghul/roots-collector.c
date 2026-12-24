@@ -10,6 +10,8 @@
  * pass over the stack, which has to make them fail too.
  */
 
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -145,6 +147,124 @@ __attribute__((noinline)) int32_t check_registers(void) {
     return 0;
 }
 #endif
+
+/* The same for a thread that is stopped, wherever it is, which can also hold a
+   value in a register a call doesn't preserve. */
+void $libghul_threads_begin(uintptr_t cells);
+void $libghul_threads_stop(void);
+void $libghul_threads_resume(void);
+uintptr_t $libghul_threads_next(uintptr_t previous);
+uintptr_t $libghul_threads_current(void);
+void $libghul_heap_lock(void);
+void $libghul_heap_unlock(void);
+uintptr_t $libghul_thread_new(void);
+int32_t $libghul_thread_register(uintptr_t record);
+void $libghul_thread_leave(int32_t entered);
+
+static atomic_int ready;
+static atomic_int release;
+static int which;
+
+#if defined(__x86_64__)
+#define SPIN(name)                                                            \
+    __asm__ volatile("push %%" name "\n\tmov %1, %%" name "\n\tnot %%" name "\n\t" \
+                     "movl $1, %0\n1:\tpause\n\tcmpl $0, %2\n\tje 1b\n\t"       \
+                     "pop %%" name                                            \
+                     : "+m"(ready) : "m"(wanted), "m"(release) : "cc", "memory");
+#define SPIN_VECTOR(name)                                                     \
+    __asm__ volatile("mov %1, %%rax\n\tnot %%rax\n\tmovq %%rax, %%" name "\n\t"   \
+                     "xor %%eax, %%eax\n\tmovl $1, %0\n1:\tpause\n\t"          \
+                     "cmpl $0, %2\n\tje 1b"                                   \
+                     : "+m"(ready) : "m"(wanted), "m"(release) : "rax", name, "cc", "memory");
+#define REGISTERS                                                             \
+    X(1, SPIN("rax")) X(2, SPIN("rbx")) X(3, SPIN("rcx")) X(4, SPIN("rdx"))   \
+    X(5, SPIN("rsi")) X(6, SPIN("rdi")) X(7, SPIN("rbp")) X(8, SPIN("r8"))    \
+    X(9, SPIN("r9")) X(10, SPIN("r10")) X(11, SPIN("r11")) X(12, SPIN("r12")) \
+    X(13, SPIN("r13")) X(14, SPIN("r14")) X(15, SPIN("r15"))                  \
+    X(16, SPIN_VECTOR("xmm0")) X(17, SPIN_VECTOR("xmm7")) X(18, SPIN_VECTOR("xmm15"))
+enum { REGISTER_COUNT = 18 };
+#elif defined(__aarch64__)
+/* The addresses are in x16 and x17 while `name` holds the value. */
+#define SPIN(name)                                                            \
+    __asm__ volatile("mov x16, %0\n\tmov x17, %2\n\tldr x9, %1\n\tmvn x9, x9\n\t" \
+                     "mov " name ", x9\n\t" CLEAR_X9(name)                    \
+                     "mov w15, #1\n\tstr w15, [x16]\n"                       \
+                     "1:\tldr w15, [x17]\n\tcbz w15, 1b"                      \
+                     : : "r"(&ready), "m"(wanted), "r"(&release)              \
+                     : "x9", "x15", "x16", "x17", name, "cc", "memory");
+#define CLEAR_X9(name) "mov x9, xzr\n\t"
+#define SPIN_VECTOR(name)                                                     \
+    __asm__ volatile("mov x16, %0\n\tmov x17, %2\n\tldr x9, %1\n\tmvn x9, x9\n\t" \
+                     "fmov " name ", x9\n\tmov x9, xzr\n\t"                  \
+                     "mov w15, #1\n\tstr w15, [x16]\n"                       \
+                     "1:\tldr w15, [x17]\n\tcbz w15, 1b"                      \
+                     : : "r"(&ready), "m"(wanted), "r"(&release)              \
+                     : "x9", "x15", "x16", "x17", name, "cc", "memory");
+#define REGISTERS                                                             \
+    X(1, SPIN("x0")) X(2, SPIN("x1")) X(3, SPIN("x7")) X(4, SPIN("x8"))       \
+    X(5, SPIN("x10")) X(6, SPIN("x14")) X(7, SPIN("x19")) X(8, SPIN("x24"))   \
+    X(9, SPIN("x28")) X(10, SPIN("x30")) X(11, SPIN_VECTOR("d0"))             \
+    X(12, SPIN_VECTOR("d8")) X(13, SPIN_VECTOR("d31"))
+enum { REGISTER_COUNT = 13 };
+#endif
+
+static void *hold_and_spin(void *record) {
+    int32_t entered = $libghul_thread_register((uintptr_t)record);
+
+    switch (which) {
+#define X(number, code) case number: code break;
+        REGISTERS
+#undef X
+    }
+
+    $libghul_thread_leave(entered);
+    return NULL;
+}
+
+/* Answers the number of the first register whose value isn't found, or 0. */
+int32_t check_stopped_registers(void) {
+    $libghul_threads_begin(0);
+
+    for (which = 1; which <= REGISTER_COUNT; ++which) {
+        wanted = 0x2345678900 + which;
+        found = false;
+        atomic_store(&ready, 0);
+        atomic_store(&release, 0);
+
+        pthread_t thread;
+
+        if (pthread_create(&thread, NULL, hold_and_spin, (void *)$libghul_thread_new()) != 0) {
+            abort();
+        }
+
+        while (!atomic_load(&ready)) {
+        }
+
+        $libghul_heap_lock();
+        $libghul_threads_stop();
+
+        for (uintptr_t t = 0; (t = $libghul_threads_next(t)) != 0;) {
+            const uintptr_t *stack = (const uintptr_t *)t;
+
+            if (t != $libghul_threads_current()) {
+                for (uintptr_t at = stack[1]; at < stack[2]; at += 8) {
+                    found |= *(const uintptr_t *)at == ~wanted;
+                }
+            }
+        }
+
+        $libghul_threads_resume();
+        $libghul_heap_unlock();
+        atomic_store(&release, 1);
+        pthread_join(thread, NULL);
+
+        if (!found) {
+            return which;
+        }
+    }
+
+    return 0;
+}
 
 static void mark_stack(void) {
     if (!getenv("ROOTS_IGNORE_STACK")) {

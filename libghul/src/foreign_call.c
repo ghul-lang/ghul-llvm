@@ -15,32 +15,15 @@
  * returns at once if it is called.
  */
 
-#define GC_THREADS
-#include "../internal.h"
+#include "collector.h"
+#include "internal.h"
 
-#include <gc.h>
 #include <stdatomic.h>
 
 _Atomic bool $ghul_threads_started;
 
 _Thread_local bool $libghul_in_foreign;
 _Thread_local void *$libghul_foreign_sp;
-
-/* The collector's record of the calling thread, while it is registered. */
-static _Thread_local void *thread_handle;
-
-void *$libghul_thread_handle(void) {
-    if (!thread_handle) {
-        struct GC_stack_base base;
-        thread_handle = GC_get_my_stackbottom(&base);
-    }
-
-    return thread_handle;
-}
-
-void $libghul_forget_thread_handle(void) {
-    thread_handle = NULL;
-}
 
 void $libghul_note_thread_started(void) {
     atomic_store_explicit(&$ghul_threads_started, true, memory_order_relaxed);
@@ -58,14 +41,14 @@ __attribute__((used, noinline)) int32_t $libghul_foreign_call_begin(void) {
     $libghul_foreign_sp = sp;
     $libghul_in_foreign = true;
 
-    GC_foreign_enter($libghul_thread_handle(), sp);
+    $libghul_collector_enter_foreign(sp);
 
     return 1;
 }
 
 void $ghul_foreign_call_end(int32_t entered) {
     if (entered) {
-        GC_foreign_leave(thread_handle);
+        $libghul_collector_leave_foreign();
         $libghul_in_foreign = false;
     }
 }

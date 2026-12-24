@@ -47,4 +47,10 @@ bool $libghul_collector_try_collect(int (*stop)(void));
 void $libghul_collector_hold(void);
 void $libghul_collector_release(void);
 
+/* The calling thread runs foreign code between these, and holds no reference
+   below `sp` on its stack. A collection doesn't interrupt it, and the second
+   waits for one to end. */
+void $libghul_collector_enter_foreign(void *sp);
+void $libghul_collector_leave_foreign(void);
+
 #endif

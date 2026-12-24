@@ -49,6 +49,18 @@ done
 rm -f "${target}/libghul.a"
 ar rcsD "${target}/libghul.a" "${objects[@]}"
 
+# What replaces the files in boehm/ for a program with a collector of its own.
+objects=()
+
+for source in "${root}"/libghul/src/scan/*.c; do
+    object="${build}/scan-$(basename "${source}" .c).o"
+    "${musl_prefix}/bin/musl-gcc" "${flags[@]}" -c "${source}" -o "${object}"
+    objects+=("${object}")
+done
+
+rm -f "${target}/libghul-scan.a"
+ar rcsD "${target}/libghul-scan.a" "${objects[@]}"
+
 # The linker script that keeps the fault map, read by libghul/src/null.c.
 cp "${root}/libghul/ghul.ld" "${target}/ghul.ld"
 

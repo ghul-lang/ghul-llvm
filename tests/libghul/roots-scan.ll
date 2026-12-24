@@ -14,6 +14,7 @@ declare ptr @"$ghul_stack_low"()
 
 declare void @scan_from(ptr)
 declare i32 @check_registers()
+declare i32 @check_stopped_registers()
 
 ; Its last call would be a tail call, which gives up the saved registers.
 define void @scan_stack() noinline {
@@ -165,12 +166,17 @@ done:
   ret i1 %ok
 }
 
-; Exits with 100 and the number of the register for one of those.
+; Exits with 100 and the number of the register for one of those, or 200 and
+; the number for one of a stopped thread.
 define i32 @"$ghul_entry"() {
 entry:
   %register = call i32 @check_registers()
   %saved = icmp eq i32 %register, 0
-  br i1 %saved, label %c2, label %f1
+  br i1 %saved, label %stopped, label %f1
+stopped:
+  %interrupted = call i32 @check_stopped_registers()
+  %kept = icmp eq i32 %interrupted, 0
+  br i1 %kept, label %c2, label %f0
 c2:
   %r2 = call i1 @check_past()
   br i1 %r2, label %c3, label %f2
@@ -188,6 +194,9 @@ c6:
   br i1 %r6, label %good, label %f6
 good:
   ret i32 0
+f0:
+  %lost = add i32 %interrupted, 200
+  ret i32 %lost
 f1:
   %status = add i32 %register, 100
   ret i32 %status

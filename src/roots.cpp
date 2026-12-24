@@ -26,6 +26,11 @@ constexpr const char *ROOT_FRAME = "$ghul_root_frame";
 // the lowest address it has to read.
 constexpr const char *STACK_LOW = "$ghul_stack_low";
 
+// The calling thread's own memory of the collector's, and the thread-local
+// variable of libghul's that has it.
+constexpr const char *THREAD_CELLS = "$ghul_thread_cells";
+constexpr const char *THREAD_CELLS_VARIABLE = "$libghul_thread_cells";
+
 // The collector's one call back into the program: `(finalizer, object)`.
 constexpr const char *RUN_FINALIZER = "$ghul_run_finalizer";
 
@@ -976,6 +981,19 @@ bool keep_collector_calls(Module &module) {
             function.addFnAttr(Attribute::NoInline);
             found = true;
         }
+    }
+
+    // Before optimisation, so that it is inlined into the allocator.
+    if (Function *cells = module.getFunction(THREAD_CELLS); cells && cells->isDeclaration()) {
+        LLVMContext &context = module.getContext();
+        Type *word = Type::getInt64Ty(context);
+        auto *variable = new GlobalVariable(module, word, false, GlobalValue::ExternalLinkage, nullptr, THREAD_CELLS_VARIABLE,
+                                            nullptr, GlobalValue::LocalExecTLSModel);
+
+        IRBuilder<> builder(BasicBlock::Create(context, "entry", cells));
+        builder.CreateRet(builder.CreateLoad(word, builder.CreateThreadLocalAddress(variable)));
+        cells->setLinkage(GlobalValue::InternalLinkage);
+        cells->addFnAttr(Attribute::AlwaysInline);
     }
 
     return found || fail("the module has no collector: --collector=ghul needs a function marked ghul-collects");
