@@ -101,6 +101,20 @@ collector has to keep the object in both cases. Optimized code can hold a
 reference in only that form. The scan doesn't find a reference that a function
 holds only as separate parts, or as an address outside the object.
 
+Optimized code can hold an object that way. LLVM can rewrite a loop over an
+object so that the function holds only an address before the object while the
+loop runs. If a collection starts inside that loop, the collector frees the
+object while the loop still reads it. LLVM does this if the loop reads an
+element behind its index, or steps by more than the object's header, and the
+function doesn't hold another address inside the object. A collector that
+scans the stack has to accept this. Boehm's collector frees the same objects.
+
+`build/scan-gap.sh <module>` counts the places in an optimized module where
+this could happen, for x86-64 and ARM64, and `list` prints each place. In the
+ghūl compiler, which has 34,058 functions, the script reports 2 places for
+x86-64 and 8 places for ARM64 that it can't prove safe. Each one keeps its address inside the
+object. Run the script again after a change of LLVM's version.
+
 Objects that a word on the stack points at must not move, because the word
 might not be a reference.
 
