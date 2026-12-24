@@ -71,6 +71,7 @@ add_executable(ghul-llvm
     src/link.cpp
     src/localise.cpp
     src/main.cpp
+    src/no_allocate.cpp
     src/options.cpp
     src/polly.cpp
     src/roots.cpp

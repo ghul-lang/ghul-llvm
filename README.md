@@ -100,9 +100,8 @@ The module marks two kinds of function with LLVM string attributes:
 - `ghul-collects`: a call to this function can collect. `ghul-llvm` doesn't
   inline it. A function that calls it can collect too, and so can a call
   through a pointer or a call to most functions outside the module.
-- `ghul-no-allocate`: this function is part of the collector. The build fails
-  if it can reach an allocation, a throw, a call through a pointer, or a
-  function outside the module that `ghul-llvm` doesn't know to be safe.
+- `ghul-no-allocate`: this function is part of the collector, so it can't
+  allocate (see "Code that must not allocate").
 
 The collector declares these functions, and `ghul-llvm` defines them:
 
@@ -129,6 +128,45 @@ leave foreign code. libghul's own allocations go through
 `$libghul_collector_alloc` and `$libghul_collector_alloc_atomic`. Those two
 must not collect, because the C code that calls them holds references the
 frames don't show.
+
+## Code that must not allocate
+
+You can mark a function that must not allocate, such as part of a collector or
+an interrupt handler, with the string attribute `ghul-no-allocate`. The build
+fails if the function can reach any of these, directly or through what it calls:
+
+- an allocation
+- a throw
+- a call through a pointer
+- a function outside the module that `ghul-llvm` doesn't know to be safe. Put
+  the attribute on its declaration if it doesn't allocate or throw.
+
+`ghul-llvm` looks for these after optimization, so a call that optimization removes
+or makes direct is accepted. It doesn't inline a marked function.
+
+A check that fails there stops the program instead of throwing. `ghul-llvm`
+recognizes a check by the function that the module calls when it fails: either
+`$ghul_throw_null_reference`, or one with the attribute
+`"ghul-check-failed"="<what failed>"`. In marked code, `ghul-llvm` replaces the
+call with one to:
+
+```c
+_Noreturn void $ghul_stop(const char *what);
+```
+
+If the module allocates something to throw, such as a message, before it
+throws, it calls `void $ghul_check_failing(ptr what)` first, with the text as
+UTF-8 that ends in a zero byte. `ghul-llvm` replaces that call with one to `$ghul_stop` in
+marked code, and removes it elsewhere. `$ghul_check_failing` isn't defined anywhere.
+
+libghul's own `$ghul_stop` writes the message and a backtrace to standard error, and exits with
+status 134. A program can define its own. A check inside a `try` fails the
+build, because the handler would never run.
+
+If marked code calls an unmarked function, `ghul-llvm` makes a copy for the marked
+code to call. The same function still throws when other code calls it. The marked
+functions and the copies are in the section `ghul_no_allocate`. libghul uses
+it to stop the program, instead of throwing, when that code reads through null.
 
 ## Linking dynamically
 
@@ -381,6 +419,8 @@ string objects when libghul asks.
 - `_Noreturn void $ghul_throw_null_reference(void)`: throws what
   `$ghul_make_null_reference` makes, for a test for null that found one
   (below).
+- `_Noreturn void $ghul_stop(const char *what)`: reports a failed check and
+  ends the process, for code that must not allocate (above).
 - `void *$ghul_caught(void *header)`: the exception a landing pad was entered
   for.
 - `void $ghul_static_init(int32_t *flag, void (*initialise)(void))`: runs a

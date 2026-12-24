@@ -29,9 +29,6 @@ constexpr const char *RUN_FINALIZER = "$ghul_run_finalizer";
 constexpr const char *FRAME_TOP = "$ghul_root_frame_top";
 constexpr uint64_t FRAME_HEADER = 16;
 
-// On a function that is part of the collector.
-constexpr const char *NO_ALLOCATE = "ghul-no-allocate";
-
 // On the function that collects.
 constexpr const char *COLLECTS = "ghul-collects";
 
@@ -64,29 +61,17 @@ bool is_leaf(const Function &function) {
         "$ghul_caught",         "$ghul_identity_hash",  "$ghul_host_write",     "$ghul_host_flush",
         "$ghul_host_thread_id", "$ghul_host_monotonic_milliseconds", "$ghul_host_wall_clock_milliseconds",
         "$ghul_host_random_u32", "memcmp",  "memcpy", "memmove", "memset", "strlen", "malloc", "calloc", "realloc", "free",
-        "__errno_location"};
+        "__errno_location", "$ghul_stop"};
 
     return names.contains(function.getName()) || function.getName().starts_with("$ghul_host_math_") ||
            function.doesNotAccessMemory();
 }
 
-// Functions outside the module that the collector may call.
-bool is_allowed_in_collector(const Function &function) {
-    static const StringSet<> names = {"mmap", "munmap", "madvise", "mprotect", "write", "_exit", "abort", "getenv", "strtol", "memcpy", "memmove",
-                                      "memset", "memcmp", "$libghul_out_of_memory", ROOT_TABLE, ROOT_COUNT, ROOT_FRAME};
-
-    return names.contains(function.getName()) || function.hasFnAttribute(NO_ALLOCATE);
-}
-
 class Roots {
 public:
-    Roots(Module &module) : module(module), layout(module.getDataLayout()), context(module.getContext()) {}
+    Roots(Module &module, const DenseSet<const Function *> &no_allocate) : module(module), no_allocate(no_allocate), layout(module.getDataLayout()), context(module.getContext()) {}
 
     bool run(bool verbose) {
-        if (!check_collector()) {
-            return false;
-        }
-
         find_collecting();
 
         top = new GlobalVariable(module, pointer_type(), false, GlobalValue::InternalLinkage,
@@ -99,7 +84,7 @@ public:
         bool good = true;
 
         for (Function &function : module) {
-            if (!function.isDeclaration() && !collector.contains(&function)) {
+            if (!function.isDeclaration() && !no_allocate.contains(&function)) {
                 good &= add_to(function);
             }
         }
@@ -118,11 +103,15 @@ public:
 
 private:
     Module &module;
+
+    // Nothing they call can collect, and the collector's own functions run
+    // while the frames describe the program.
+    const DenseSet<const Function *> &no_allocate;
+
     const DataLayout &layout;
     LLVMContext &context;
 
     GlobalVariable *top = nullptr;
-    DenseSet<const Function *> collector;
     DenseSet<const Function *> collecting;
 
     unsigned frames = 0, recorded = 0, integers = 0, bases = 0, tables = 0;
@@ -132,50 +121,6 @@ private:
 
     PointerType *pointer_type() { return PointerType::get(context, 0); }
     IntegerType *word_type() { return Type::getInt64Ty(context); }
-
-    // --- The collector's own code -----------------------------------------
-
-    // Everything reachable from a function marked `ghul-no-allocate` runs
-    // while the heap is not in a state to be allocated from, and while the
-    // frames describe the program rather than the collector.
-    bool check_collector() {
-        SmallVector<const Function *, 32> pending;
-
-        for (const Function &function : module) {
-            if (!function.isDeclaration() && function.hasFnAttribute(NO_ALLOCATE)) {
-                collector.insert(&function);
-                pending.push_back(&function);
-            }
-        }
-
-        bool ok = true;
-
-        while (!pending.empty()) {
-            const Function *function = pending.pop_back_val();
-
-            for (const Instruction &instruction : instructions(*function)) {
-                auto *call = dyn_cast<CallBase>(&instruction);
-
-                if (!call || isa<IntrinsicInst>(call)) {
-                    continue;
-                }
-
-                const Function *callee = call->getCalledFunction();
-
-                if (!callee) {
-                    ok = fail(function->getName() + " is part of the collector, and makes a call through a pointer");
-                } else if (callee->isDeclaration()) {
-                    if (!is_allowed_in_collector(*callee)) {
-                        ok = fail(function->getName() + " is part of the collector, and calls " + callee->getName());
-                    }
-                } else if (collector.insert(callee).second) {
-                    pending.push_back(callee);
-                }
-            }
-        }
-
-        return ok;
-    }
 
     // --- Where a collection can happen -------------------------------------
 
@@ -980,8 +925,8 @@ bool keep_collector_calls(Module &module) {
     return found || fail("the module has no collector: --collector=ghul needs a function marked ghul-collects");
 }
 
-bool add_roots(Module &module, bool verbose) {
-    return Roots(module).run(verbose);
+bool add_roots(Module &module, const DenseSet<const Function *> &no_allocate, bool verbose) {
+    return Roots(module, no_allocate).run(verbose);
 }
 
 } // namespace ghul_llvm

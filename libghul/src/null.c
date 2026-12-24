@@ -12,7 +12,8 @@
  * Any other fault in the first 64KB is a read through null that nothing
  * tested. It is made to look as though the faulting instruction had called
  * $libghul_null_dereference, which throws from there, so the exception
- * unwinds out of the faulting function to its callers.
+ * unwinds out of the faulting function to its callers. In code that must not
+ * allocate, which can't throw, it is reported and ends the process instead.
  *
  * Every other fault, every fault in a program that does not define
  * $ghul_make_null_reference, and a bus error, an arithmetic fault or an
@@ -50,6 +51,11 @@ extern _Noreturn void $ghul_throw_null_reference(void) __attribute__((weak));
 /* Bound .llvm_faultmaps; defined by ghul.ld, and absent from a link without it. */
 extern const uint8_t __ghul_faultmaps_start[] __attribute__((weak));
 extern const uint8_t __ghul_faultmaps_end[] __attribute__((weak));
+
+/* Bound the code that must not allocate, which ghul-llvm puts in a section of
+ * its own; the linker defines them where a program has any. */
+extern const uint8_t __start_ghul_no_allocate[] __attribute__((weak, visibility("hidden")));
+extern const uint8_t __stop_ghul_no_allocate[] __attribute__((weak, visibility("hidden")));
 
 
 
@@ -223,13 +229,15 @@ static void write_address(uintptr_t address) {
  */
 #define OVERFLOW_REACH (1024 * 1024)
 
-static void report(int signal, uintptr_t address, uintptr_t sp, void *context) {
+/*
+ * Answers false where this thread is already writing a report. One report: a
+ * fault on another thread while it is written waits for the report to end the
+ * process.
+ */
+static int begin_report(void) {
     static atomic_int reporting;
     static _Thread_local int reporting_here;
 
-    /* One report: a fault on another thread while it is written waits for
-       the report to end the process, and one in the report itself passes
-       the signal on. */
     if (atomic_exchange(&reporting, 1)) {
         if (!reporting_here) {
             for (;;) {
@@ -237,12 +245,20 @@ static void report(int signal, uintptr_t address, uintptr_t sp, void *context) {
             }
         }
 
-        return;
+        return 0;
     }
 
     reporting_here = 1;
 
     $libghul_flush_output_if_free();
+    return 1;
+}
+
+static void report(int signal, uintptr_t address, uintptr_t sp, void *context) {
+    /* A fault in the report itself passes the signal on. */
+    if (!begin_report()) {
+        return;
+    }
 
     if (signal == SIGSEGV && address <= sp + 4096 && address + OVERFLOW_REACH >= sp) {
         write_text("Stack overflow.\n");
@@ -268,6 +284,23 @@ static void report(int signal, uintptr_t address, uintptr_t sp, void *context) {
     }
 
     $libghul_write_signal_backtrace(context);
+}
+
+_Noreturn void $libghul_stop_report(const char *what, void *signal_context) {
+    if (begin_report()) {
+        write_text("Fatal error. ");
+        write_text(what);
+        write_text("\n");
+
+        if (signal_context) {
+            $libghul_write_signal_backtrace(signal_context);
+        } else {
+            $libghul_write_backtrace();
+        }
+    }
+
+    $libghul_restore_terminal();
+    _exit(LIBGHUL_FAILURE_STATUS);
 }
 
 static void on_fault(int signal, siginfo_t *info, void *context) {
@@ -297,6 +330,10 @@ static void on_fault(int signal, siginfo_t *info, void *context) {
     }
 
     uintptr_t handler = address < FOLDED_REGION ? resume_at(pc) : 0;
+
+    if (!handler && pc >= (uintptr_t)__start_ghul_no_allocate && pc < (uintptr_t)__stop_ghul_no_allocate) {
+        $libghul_stop_report("Null reference.", context);
+    }
 
 #if defined(__x86_64__)
     if (handler) {
