@@ -117,7 +117,8 @@ ordinary:
 
 pad:
   %landed = landingpad { ptr, i32 } catch ptr null
-  %asserted = invoke i32 @assertion(i32 %zero) to label %wrong unwind label %second_pad
+  %again = load i32, ptr @zero
+  %asserted = invoke i32 @assertion(i32 %again) to label %wrong unwind label %second_pad
 
 second_pad:
   %second_landed = landingpad { ptr, i32 } catch ptr null
