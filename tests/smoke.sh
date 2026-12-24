@@ -344,6 +344,37 @@ for level in 0 1 2 3; do
     ROOTS_IGNORE_FRAMES=1 timeout 60 "./roots-${level}" || status=$?
     check "the collection at -O${level} reclaims what is not recorded" 1 "${status}"
 done
+
+# The same programs with a collector that asks for the stack, which has no
+# frames to read. Checks 9 and 10 hold only an address far from the object, or
+# only parts of one, which a scan can't find. Nor can it always find the object
+# in check 2: optimized for ARM64, its loop holds only an address before it.
+cc -std=c11 -O2 -Wall -Wextra -Werror -fno-pie -fno-stack-protector -U_FORTIFY_SOURCE -DSCAN \
+    -c "${libghul_tests}/roots-collector.c" -o scan-collector.o
+{
+    sed -e '/ghul_root_frame"()$/d' -e 's/^@llvm.used = .*//' \
+        -e 's/call i1 @check_past_end(i32 4)/icmp eq i32 0, 0/' \
+        -e 's/call i1 @check_computed(i64 1048576)/icmp eq i32 0, 0/' \
+        -e 's/call i1 @check_made(i64 1048576)/icmp eq i32 0, 0/' "${libghul_tests}/roots.ll"
+    sed -n -e '/^declare ptr @"$ghul_stack_low"/p' -e '/^@llvm.used/p' -e '/^declare void @scan_from/p' \
+        -e '/^define void @scan_stack/,/^}/p' "${libghul_tests}/roots-scan.ll"
+} >roots-scanned.ll
+for level in 0 1 2 3; do
+    for program in "${libghul_tests}/roots-scan.ll" roots-scanned.ll; do
+        name="$(basename "${program}" .ll)-${level}"
+        expect_status 0 "links ${name}, whose collector scans the stack" \
+            "${tool}" "-O${level}" --collector=ghul "${program}" scan-collector.o -o "${name}"
+        status=0
+        timeout 60 "./${name}" || status=$?
+        check "the scan finds what ${name} holds" 0 "${status}"
+        status=0
+        ROOTS_IGNORE_STACK=1 timeout 60 "./${name}" || status=$?
+        check "${name} fails without the scan" no "$([ "${status}" = 0 ] && echo yes || echo no)"
+    done
+done
+expect_status 0 "accepts a reference held in parts where the stack is scanned" \
+    "${tool}" -O0 --collector=ghul --emit=obj <(sed 's/^define void @collect() /declare ptr @"$ghul_stack_low"()\ndefine ptr @low() {\n  %low = call ptr @"$ghul_stack_low"()\n  ret ptr %low\n}\n&/' "${libghul_tests}/roots-parts.ll") -o parts.o
+
 expect_status 1 "refuses a collector that can allocate" \
     "${tool}" --collector=ghul "${libghul_tests}/collector-allocates.ll" -o collector-allocates
 grep -qF 'collect must not allocate, but calls helper, which calls $ghul_alloc_atomic' stderr &&

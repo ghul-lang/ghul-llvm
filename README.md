@@ -75,16 +75,50 @@ describes how a program makes those calls.
 ## A program with its own collector
 
 `--collector=ghul` builds a module that contains its own garbage collector,
-and links it without the one that ships with the tool. Boehm's collector finds
-references by scanning the stack. This option records them instead, in a
-linked list of frames that the collector reads. You can use it only for a
+and links it without the one that ships with the tool. You can use it only for a
 statically linked executable.
+
+The collector finds the references that functions hold in one of two ways:
+
+- **It scans the stack**, as Boehm's collector does, if its code calls
+  `$ghul_stack_low`.
+- **It reads a linked list of frames** in which each function records its
+  references, if its code doesn't call `$ghul_stack_low`.
 
 The option is experimental, and off by default. `ghul-llvm` refuses it together
 with `--dynamic`, `--parallel-gc`, a whole object file or a cell. The build
-also fails if the module has a thread-local global that can hold a reference,
-or a function that holds references in a block of the stack whose size isn't
-fixed.
+also fails if the module has a thread-local global that can hold a reference.
+
+### Scanning the stack
+
+A collector that scans the stack reads every aligned word from
+`$ghul_stack_low()` to `$libghul_stack_high()`. In the function that calls
+`$ghul_stack_low`, `ghul-llvm` saves the registers that a call preserves, so
+their values are on the stack too. Read the stack before that function returns.
+
+A word can point anywhere inside an object, or just past its end, and the
+collector has to keep the object in both cases. Optimized code can hold a
+reference in only that form. The scan doesn't find a reference that a function
+holds only as separate parts, or as an address outside the object.
+
+Optimized code can hold an object that way. LLVM can rewrite a loop over an
+object so that the function holds only an address before the object while the
+loop runs. If a collection starts inside that loop, the collector frees the
+object while the loop still reads it. LLVM does this if the loop reads an
+element behind its index, or steps by more than the object's header, and the
+function doesn't hold another address inside the object. A collector that
+scans the stack has to accept this. Boehm's collector frees the same objects.
+
+`build/scan-gap.sh <module>` counts the places in an optimized module where
+this could happen, for x86-64 and ARM64, and `list` prints each place. In the
+ghūl compiler, which has 34,058 functions, the script reports 2 places for
+x86-64 and 8 places for ARM64 that it can't prove safe. Each one keeps its address inside the
+object. Run the script again after a change of LLVM's version.
+
+Objects that a word on the stack points at must not move, because the word
+might not be a reference.
+
+### Recording references in frames
 
 After it optimizes the module, `ghul-llvm` gives a frame to each function that
 holds a reference across a call that can collect. It stores the references in
@@ -94,6 +128,11 @@ past the end of one, is stored with the object it came from. An integer that
 could be a reference on its way from one place in memory to another is stored
 too. Objects must not move, because the function doesn't read its references
 back from the frame.
+
+The build fails if a function holds references in a block of the stack whose
+size isn't fixed.
+
+### What the module declares and defines
 
 The module marks two kinds of function with LLVM string attributes:
 
@@ -108,15 +147,19 @@ The collector declares these functions, and `ghul-llvm` defines them:
 | function | result |
 |---|---|
 | `ptr $ghul_root_frame()` | the newest frame: a pointer to the one before it, the number of words that follow, then the words |
+| `ptr $ghul_stack_low()` | the lowest address that a scan of the stack has to read |
 | `ptr $ghul_root_table()` | the globals that can hold a reference, each as an address and a number of words |
 | `i64 $ghul_root_count()` | how many globals the table has |
 | `void $ghul_run_finalizer(finalizer, object)` | calls the finalizer with the object |
 
-A word in a frame or a global can hold any value, including an address inside
+libghul defines `$libghul_stack_high()`, which returns the address just past the
+oldest word of the calling thread's stack, or 0 if the system doesn't provide it.
+
+A word on the stack, in a frame or in a global can hold any value, including an address inside
 an object, so the collector has to check that it is in its heap.
 
-A program can hold a reference as an integer and compute with it. `ghul-llvm`
-records the pointer or the word it was computed from. It refuses a function
+A program can hold a reference as an integer and compute with it. For a
+collector that reads frames, `ghul-llvm` records the pointer or the word it was computed from. It refuses a function
 that chooses between parts of references, or that puts one together from parts
 it read separately, because the function doesn't hold anything that shows which object a
 part belongs to. A global keeps an object only if its type has a
@@ -126,8 +169,8 @@ The module defines the functions in `libghul/src/collector.h`, and the
 functions in "What libghul provides" that allocate, start threads, or enter and
 leave foreign code. libghul's own allocations go through
 `$libghul_collector_alloc` and `$libghul_collector_alloc_atomic`. Those two
-must not collect, because the C code that calls them holds references the
-frames don't show.
+must not collect, because the C code that calls them can hold references that
+the frames don't show.
 
 ## Code that must not allocate
 

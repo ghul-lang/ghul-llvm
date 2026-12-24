@@ -30,6 +30,9 @@ used, and `.github/claude-review.md` for what to be careful of.
 - `tests/` — `smoke.sh` and the IR it builds. `tests/libghul/` holds programs
   that exercise libghul, with `support.ll` standing in for what a
   compiled program provides.
+- `tools/` — `scan-gap.cpp`, which `build/scan-gap.sh` builds and runs: it
+  counts where a collector that scans the stack could miss an object. Not
+  part of the release.
 - `licenses/` — licences of third-party code shipped in the release archive
   that the build cannot copy from elsewhere.
 
