@@ -24,6 +24,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
 /* The same signal Boehm's collector uses, so a program sees no difference. */
@@ -85,12 +86,46 @@ static void wake(_Atomic int *at) {
 
 /* --- The heap's lock ------------------------------------------------------ */
 
+/* Threads waiting for the lock or to leave a foreign call, and how many have
+   had their turn. A thread that collects over and over would otherwise start
+   again before any of them woke. */
+static _Atomic int waiting;
+static _Atomic int turns;
+
+/* Set by a collection, and read as its thread gives up the lock. */
+static bool collected;
+
+static void begin_waiting(void) {
+    atomic_fetch_add(&waiting, 1);
+}
+
+static void end_waiting(void) {
+    atomic_fetch_sub(&waiting, 1);
+    atomic_fetch_add(&turns, 1);
+    wake(&turns);
+}
+
 void $libghul_heap_lock(void) {
-    pthread_mutex_lock(&heap);
+    if (pthread_mutex_trylock(&heap) != 0) {
+        begin_waiting();
+        pthread_mutex_lock(&heap);
+        end_waiting();
+    }
 }
 
 void $libghul_heap_unlock(void) {
+    bool give_way = collected && atomic_load(&waiting) > 0;
+    int before = atomic_load(&turns);
+
+    collected = false;
     pthread_mutex_unlock(&heap);
+
+    if (give_way) {
+        /* The one waiting may be stopped by another collection, or have
+           nothing left to wait for, so this doesn't wait for long. */
+        struct timespec most = {.tv_nsec = 1000000};
+        syscall(SYS_futex, &turns, FUTEX_WAIT_PRIVATE, before, &most, NULL, 0);
+    }
 }
 
 /* --- Stopping ------------------------------------------------------------- */
@@ -110,15 +145,23 @@ static void on_stop(int signal) {
         }
 
         wait_while(&me->state, STOPPED);
+
+        if (atomic_fetch_sub(&unanswered, 1) == 1) {
+            wake(&unanswered);
+        }
     }
 
     errno = before;
 }
 
+static void wait_for_answers(void) {
+    for (int left; (left = atomic_load(&unanswered)) != 0;) {
+        syscall(SYS_futex, &unanswered, FUTEX_WAIT_PRIVATE, left, NULL, NULL, 0);
+    }
+}
+
 /* Called with the heap's lock held. */
 void $libghul_threads_stop(void) {
-    atomic_store(&unanswered, 0);
-
     for (thread *other = registered; other; other = other->next) {
         if (other == current) {
             continue;
@@ -145,20 +188,29 @@ void $libghul_threads_stop(void) {
         }
     }
 
-    for (int left; (left = atomic_load(&unanswered)) != 0;) {
-        syscall(SYS_futex, &unanswered, FUTEX_WAIT_PRIVATE, left, NULL, NULL, 0);
-    }
+    wait_for_answers();
 }
 
+/* Returns once every thread that was signalled is running, so that none is
+   signalled again before it has left the handler's wait. */
 void $libghul_threads_resume(void) {
     for (thread *other = registered; other; other = other->next) {
         if (other == current) {
             continue;
         }
 
-        atomic_store(&other->state, atomic_load(&other->state) == CLAIMED ? FOREIGN : RUNNING);
+        if (atomic_load(&other->state) == CLAIMED) {
+            atomic_store(&other->state, FOREIGN);
+        } else {
+            atomic_fetch_add(&unanswered, 1);
+            atomic_store(&other->state, RUNNING);
+        }
+
         wake(&other->state);
     }
+
+    wait_for_answers();
+    collected = true;
 }
 
 /* musl's munmap can wait for a lock that a stopped thread holds. */
@@ -199,14 +251,25 @@ void $libghul_collector_enter_foreign(void *sp) {
 }
 
 void $libghul_collector_leave_foreign(void) {
+    bool waited = false;
+
     for (;;) {
         int state = FOREIGN;
 
         if (atomic_compare_exchange_strong(&current->state, &state, RUNNING)) {
-            return;
+            break;
+        }
+
+        if (!waited) {
+            begin_waiting();
+            waited = true;
         }
 
         wait_while(&current->state, CLAIMED);
+    }
+
+    if (waited) {
+        end_waiting();
     }
 }
 
@@ -222,18 +285,18 @@ static void add(thread *me, uintptr_t cells) {
         $libghul_fail("Could not find a thread's stack.\n");
     }
 
-    pthread_mutex_lock(&heap);
+    $libghul_heap_lock();
     current = me;
     $libghul_thread_cells = cells;
     me->next = registered;
     registered = me;
-    pthread_mutex_unlock(&heap);
+    $libghul_heap_unlock();
 }
 
 /* The thread's free cells are found again by the next collection, since
    nothing marks them. */
 static void drop(void) {
-    pthread_mutex_lock(&heap);
+    $libghul_heap_lock();
 
     thread **at = &registered;
 
@@ -247,7 +310,7 @@ static void drop(void) {
     current = NULL;
     $libghul_thread_cells = 0;
 
-    pthread_mutex_unlock(&heap);
+    $libghul_heap_unlock();
 }
 
 /* Called once, on the main thread, before anything is allocated. */
@@ -263,7 +326,7 @@ void $libghul_threads_begin(uintptr_t cells) {
 /* The memory a thread that has ended left for another, or 0 where none did.
    Its record goes with it, and is found again by $libghul_thread_register. */
 static thread *take_spare(void) {
-    pthread_mutex_lock(&heap);
+    $libghul_heap_lock();
 
     thread *found = spare;
 
@@ -271,7 +334,7 @@ static thread *take_spare(void) {
         spare = found->next;
     }
 
-    pthread_mutex_unlock(&heap);
+    $libghul_heap_unlock();
 
     return found;
 }
@@ -383,10 +446,10 @@ void *$libghul_thread_start(void *action, int64_t stack_size, uintptr_t record) 
         atomic_fetch_sub_explicit(&$libghul_running_threads, 1, memory_order_release);
         $libghul_collector_free(given);
 
-        pthread_mutex_lock(&heap);
+        $libghul_heap_lock();
         ((thread *)record)->next = spare;
         spare = (thread *)record;
-        pthread_mutex_unlock(&heap);
+        $libghul_heap_unlock();
 
         return NULL;
     }
@@ -510,6 +573,7 @@ void $libghul_threads_after_fork(void) {
             }
         }
 
+        atomic_store(&waiting, 0);
         current->next = NULL;
         current->id = pthread_self();
         registered = current;
