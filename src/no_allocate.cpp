@@ -51,7 +51,8 @@ bool is_failed_check(const Function &function) {
 bool is_allowed(const Function &function) {
     static const StringSet<> names = {"mmap", "munmap", "madvise", "mprotect", "write", "_exit", "abort", "getenv", "strtol", "memcpy", "memmove",
                                       "memset", "memcmp", "$libghul_out_of_memory", "$ghul_foreign_call_begin", "$ghul_foreign_call_end",
-                                      "$ghul_root_table", "__errno_location", "$ghul_root_count", "$ghul_root_frame", STOP};
+                                      "$ghul_root_table", "__errno_location", "$ghul_root_count", "$ghul_root_frame", "$ghul_stack_low",
+                                      "$libghul_stack_high", STOP};
 
     return names.contains(function.getName()) || function.hasFnAttribute(NO_ALLOCATE);
 }

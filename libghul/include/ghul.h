@@ -177,6 +177,15 @@ extern const char $ghul_own_main;
 int32_t $ghul_foreign_enter(void);
 void $ghul_foreign_leave(int32_t entered);
 
+/* --- A collector of the program's own -------------------------------- */
+
+/*
+ * The address just past the oldest word of the calling thread's stack, or 0
+ * where the system does not say. A collector that scans the stack reads from
+ * $ghul_stack_low, which ghul-llvm defines, to here.
+ */
+uintptr_t $libghul_stack_high(void);
+
 /* --- Calls to foreign code ------------------------------------------- */
 
 /*

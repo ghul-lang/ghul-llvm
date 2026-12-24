@@ -22,6 +22,10 @@ constexpr const char *ROOT_TABLE = "$ghul_root_table";
 constexpr const char *ROOT_COUNT = "$ghul_root_count";
 constexpr const char *ROOT_FRAME = "$ghul_root_frame";
 
+// What a collector that scans the stack calls instead of ROOT_FRAME, to find
+// the lowest address it has to read.
+constexpr const char *STACK_LOW = "$ghul_stack_low";
+
 // The collector's one call back into the program: `(finalizer, object)`.
 constexpr const char *RUN_FINALIZER = "$ghul_run_finalizer";
 
@@ -72,6 +76,10 @@ public:
     Roots(Module &module, const DenseSet<const Function *> &no_allocate) : module(module), no_allocate(no_allocate), layout(module.getDataLayout()), context(module.getContext()) {}
 
     bool run(bool verbose) {
+        if (const Function *low = module.getFunction(STACK_LOW); low && low->isDeclaration() && !low->use_empty()) {
+            return scan_stack(verbose);
+        }
+
         find_collecting();
 
         top = new GlobalVariable(module, pointer_type(), false, GlobalValue::InternalLinkage,
@@ -102,6 +110,45 @@ public:
     }
 
 private:
+    // The collector reads the stack itself, so no function records anything.
+    // One that asks for the lowest address first puts every register a call
+    // preserves in its own frame, which is above that address.
+    bool scan_stack(bool verbose) {
+        SmallSetVector<Function *, 4> scanning;
+
+        for (const User *user : module.getFunction(STACK_LOW)->users()) {
+            if (auto *call = dyn_cast<CallBase>(user)) {
+                scanning.insert(const_cast<Function *>(call->getFunction()));
+            }
+        }
+
+        if (!add_accessors()) {
+            return false;
+        }
+
+        for (Function *function : scanning) {
+            IRBuilder<> builder(&*function->getEntryBlock().getFirstInsertionPt());
+            builder.CreateCall(Intrinsic::getOrInsertDeclaration(&module, Intrinsic::eh_unwind_init));
+
+            // A tail call would give up the frame before the scan.
+            for (Instruction &instruction : instructions(*function)) {
+                if (auto *call = dyn_cast<CallInst>(&instruction); call && !isa<IntrinsicInst>(call)) {
+                    if (call->isMustTailCall()) {
+                        return fail(function->getName() + " scans the stack, and makes a call that must reuse its stack");
+                    }
+
+                    call->setTailCallKind(CallInst::TCK_NoTail);
+                }
+            }
+        }
+
+        if (verbose) {
+            errs() << "roots: the stack is scanned, " << tables << " globals\n";
+        }
+
+        return true;
+    }
+
     Module &module;
 
     // Nothing they call can collect, and the collector's own functions run
@@ -235,7 +282,16 @@ private:
 
         define(ROOT_TABLE, [&](IRBuilder<> &) -> Value * { return table; });
         define(ROOT_COUNT, [&](IRBuilder<> &) -> Value * { return ConstantInt::get(word_type(), rows.size()); });
-        define(ROOT_FRAME, [&](IRBuilder<> &builder) -> Value * { return builder.CreateLoad(pointer_type(), top); });
+
+        // Never inlined, so that its own frame is below its caller's.
+        if (Function *low = module.getFunction(STACK_LOW); low && low->isDeclaration()) {
+            low->addFnAttr(Attribute::NoInline);
+            define(STACK_LOW, [&](IRBuilder<> &builder) -> Value * {
+                return builder.CreateIntrinsic(Intrinsic::frameaddress, {pointer_type()}, {builder.getInt32(0)});
+            });
+        }
+
+        if (top) define(ROOT_FRAME, [&](IRBuilder<> &builder) -> Value * { return builder.CreateLoad(pointer_type(), top); });
 
         return true;
     }
