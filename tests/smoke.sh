@@ -383,6 +383,11 @@ for threads in 1 2 4 8; do
         timeout 120 ./markers "${threads}" 2000 16
 done
 
+# The encoder everything a program writes goes through.
+cc -std=c11 -D_GNU_SOURCE -O2 -Wall -Wextra -Werror -I "${root}/libghul/include" \
+    "${root}/libghul/src/text.c" "${libghul_tests}/encode.c" -o encode
+expect_status 0 "encodes UTF-8 the same whole, split and beside ASCII" ./encode
+
 expect_status 1 "refuses a collector that can allocate" \
     "${tool}" --collector=ghul "${libghul_tests}/collector-allocates.ll" -o collector-allocates
 grep -qF 'collect must not allocate, but calls helper, which calls $ghul_alloc_atomic' stderr &&

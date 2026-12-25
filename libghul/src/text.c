@@ -130,10 +130,52 @@ static size_t put(char *out, uint32_t code_point) {
     return 4;
 }
 
+/* Eight UTF-16 code units, and the eight bytes they make when all are ASCII. */
+typedef uint16_t units8 __attribute__((vector_size(16)));
+typedef uint64_t halves __attribute__((vector_size(16)));
+typedef uint8_t bytes8 __attribute__((vector_size(8)));
+
+/* Copies the ASCII code units `chars` starts with to `out`, a byte each.
+   Answers how many there are, `length` at most. */
+static int32_t put_ascii(const uint16_t *chars, int32_t length, char *out) {
+    int32_t i = 0;
+
+    for (; length - i >= 8; i += 8) {
+        units8 units;
+        __builtin_memcpy(&units, chars + i, sizeof units);
+
+        halves high = (halves)(units & 0xFF80);
+
+        if (high[0] | high[1]) {
+            break;
+        }
+
+        bytes8 bytes = __builtin_convertvector(units, bytes8);
+        __builtin_memcpy(out + i, &bytes, sizeof bytes);
+    }
+
+    for (; i < length && chars[i] < 0x80; i++) {
+        out[i] = (char)chars[i];
+    }
+
+    return i;
+}
+
 size_t $libghul_utf8_encode(const uint16_t *chars, int32_t length, char *out, uint16_t *pending) {
     size_t written = 0;
 
     for (int32_t i = 0; i < length; i++) {
+        if (!*pending && chars[i] < 0x80) {
+            int32_t ascii = put_ascii(chars + i, length - i, out + written);
+
+            written += (size_t)ascii;
+            i += ascii;
+
+            if (i == length) {
+                break;
+            }
+        }
+
         uint16_t unit = chars[i];
 
         if (*pending) {
