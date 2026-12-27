@@ -108,6 +108,32 @@ static const char *end_of_name(const char *name) {
 }
 
 /*
+ * The length of `get_` or `set_` if `text` starts with one of them, or 0.
+ */
+static size_t accessor_prefix(const char *text) {
+    return !strncmp(text, "get_", 4) || !strncmp(text, "set_", 4) ? 4 : 0;
+}
+
+/*
+ * Whether `part`, a part of a function's name, is the read or the assignment
+ * of an indexer, with or without a mark: `get_Item` or `set_Item`.
+ */
+static int is_indexer(const char *part, const char *end) {
+    if (*part == '$') {
+        part++;
+    }
+
+    size_t length = accessor_prefix(part);
+
+    if (!length || strncmp(part + length, "Item", 4)) {
+        return 0;
+    }
+
+    part += length + 4;
+    return part == end || *part == '.' || *part == '[';
+}
+
+/*
  * Writes a function's name without the marks the compiler puts in a symbol to
  * keep it apart from C's and from the program's own names: the `$global.`
  * before a function outside every namespace, and the `$` that starts a part
@@ -115,6 +141,9 @@ static const char *end_of_name(const char *name) {
  * A `$` with no letter after it is the operator of that name. The number that
  * tells apart two functions with the same name, as in `run.$closure.2`, is
  * left out too: a name the program gives never ends in one.
+ *
+ * A property's accessor is written as the property, `Thing.size`, and an
+ * indexer's as `Thing[...]`, after any type arguments.
  */
 static void write_name(const char *name) {
     static const char global[] = "$global.";
@@ -131,10 +160,21 @@ static void write_name(const char *name) {
     const char *start = name;
     const char *end = end_of_name(name);
 
-    for (; name < end; name++) {
-        if (*name == '$' && is_letter(name[1])) {
+    while (name < end) {
+        if (*name == '.' && is_indexer(name + 1, end)) {
             write_error(start, (size_t)(name - start));
-            start = name + 1;
+            start = strstr(name, "Item") + 4;
+            name = *start == '[' ? end : start;
+            write_error(start, (size_t)(name - start));
+            write_text("[...]");
+            start = name;
+        } else if (*name == '$' && is_letter(name[1])) {
+            write_error(start, (size_t)(name - start));
+            name++;
+            name += accessor_prefix(name);
+            start = name;
+        } else {
+            name++;
         }
     }
 

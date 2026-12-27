@@ -27,8 +27,38 @@ define internal void @"$global.run.$closure.1"() noinline {
   unreachable
 }
 
-define internal void @"$global.generic[string]"() noinline {
+define internal void @"Box.get_level"() noinline {
   call void @"$global.run.$closure.1"()
+  unreachable
+}
+
+define internal void @"Box.$set_level[int]"() noinline {
+  call void @"Box.get_level"()
+  unreachable
+}
+
+define internal void @"Box.set_Item[int]"() noinline {
+  call void @"Box.$set_level[int]"()
+  unreachable
+}
+
+define internal void @"List.get_Item"() noinline {
+  call void @"Box.set_Item[int]"()
+  unreachable
+}
+
+define internal void @"List.get_Items"() noinline {
+  call void @"List.get_Item"()
+  unreachable
+}
+
+define internal void @"List.$get_Item.$closure.2"() noinline {
+  call void @"List.get_Items"()
+  unreachable
+}
+
+define internal void @"$global.generic[string]"() noinline {
+  call void @"List.$get_Item.$closure.2"()
   unreachable
 }
 
