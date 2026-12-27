@@ -691,6 +691,11 @@ written `entry`. A `$` with no letter after it is an operator's name and is
 kept. The number that tells apart two functions with the same name is left
 out, so `$global.run.$closure.2` is written `run.closure` too.
 
+A property's accessor is written as the property, so `Thing.$get_level` is
+written `Thing.level`. An indexer's accessor is written `[...]` after its
+type, so `Thing.get_Item` is written `Thing[...]`. A function the program
+names `get_level` keeps its name.
+
 The walk is libunwind's, from the frames still live when the report is made,
 seeded from the interrupted registers for a signal; the names come from the
 executable's own symbol table and debug information, read by libbacktrace.

@@ -467,8 +467,8 @@ check "a program's hint follows a backtrace with no files or lines" \
 
 status=0
 ./unhandled-names 2>unhandled-names.err || status=$?
-check "a backtrace leaves out the marks and numbers in names the compiler made, and keeps an operator's" \
-    "134 $(printf 'Unhandled exception. Test.Failure: it broke\n   at Test.$\n   at Thing.get_size\n   at run.closure\n   at generic[string]\n   at entry')" \
+check "a backtrace names properties and indexers, and leaves out the marks and numbers in names the compiler made" \
+    "134 $(printf 'Unhandled exception. Test.Failure: it broke\n   at Test.$\n   at Thing.size\n   at run.closure\n   at Box.get_level\n   at Box.level[int]\n   at Box[int][...]\n   at List[...]\n   at List.get_Items\n   at List[...].closure\n   at generic[string]\n   at entry')" \
     "${status} $(cat unhandled-names.err)"
 
 status=0
