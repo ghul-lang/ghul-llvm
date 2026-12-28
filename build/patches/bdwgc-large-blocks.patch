@@ -1,0 +1,103 @@
+Applied to the collector, Boehm GC 8.2.12, by build/sysroot.sh, build/gnu.sh
+and build/host.sh before it is configured.
+
+A false pointer is a value that isn't a pointer but would point into a free
+page if it were one. The collector black-lists such pages, and does not put a
+large object on them, because the false pointer would keep the object alive.
+
+Upstream, GC_alloc_large grows the heap until a free block has a long enough
+run of pages with none black-listed. It only takes black-listed pages for a
+request larger than BL_LIMIT, the average distance between them. Two things
+can make that loop endless:
+
+- The black list is a hash table of page addresses that repeats every 1 GB, so
+  new pages are black-listed at the same distances as the old ones.
+- BL_LIMIT is computed as a collection starts, from the black list the
+  collection before it made. The loop doesn't collect again, so a request can
+  be smaller than BL_LIMIT and larger than every gap in the current list.
+
+The thread then grows the heap for ever, holding the allocation lock, so every
+other thread that allocates waits too.
+
+With this patch, GC_alloc_large takes black-listed pages once four collections
+or expansions have not found a block. A false pointer can keep an object
+allocated that way alive for as long as the pointer is there, as it already
+can for a request larger than BL_LIMIT.
+
+diff -ru a/allchblk.c b/allchblk.c
+--- a/allchblk.c
++++ b/allchblk.c
+@@ -731,6 +731,8 @@
+     return result;
+ }
+ 
++GC_INNER GC_bool GC_ignore_black_list = FALSE;
++
+ STATIC long GC_large_alloc_warn_suppressed = 0;
+                         /* Number of warnings suppressed so far.        */
+ 
+@@ -821,9 +823,10 @@
+                       /* be on the wrong free list.                     */
+                   }
+                 }
+-              } else if (size_needed > (signed_word)BL_LIMIT
+-                         && orig_avail - size_needed
+-                            > (signed_word)BL_LIMIT) {
++              } else if (GC_ignore_black_list
++                         || (size_needed > (signed_word)BL_LIMIT
++                             && orig_avail - size_needed
++                                > (signed_word)BL_LIMIT)) {
+                 /* Punt, since anything else risks unreasonable heap growth. */
+                 if (++GC_large_alloc_warn_suppressed
+                     >= GC_large_alloc_warn_interval) {
+diff -ru a/include/private/gc_priv.h b/include/private/gc_priv.h
+--- a/include/private/gc_priv.h
++++ b/include/private/gc_priv.h
+@@ -1790,6 +1790,11 @@
+   GC_INNER GC_bool GC_is_heap_base(void *p);
+ #endif
+ 
++GC_EXTERN GC_bool GC_ignore_black_list;
++                        /* Whether GC_allochblk() may put a large       */
++                        /* object on black-listed pages.  Protected by  */
++                        /* the allocation lock.                         */
++
+ GC_EXTERN word GC_black_list_spacing;
+                         /* Average number of bytes between blacklisted  */
+                         /* blocks. Approximate.                         */
+diff -ru a/malloc.c b/malloc.c
+--- a/malloc.c
++++ b/malloc.c
+@@ -32,6 +32,10 @@
+     return(TRUE);
+ }
+ 
++/* How many times GC_alloc_large() collects or expands the heap before   */
++/* it takes black-listed pages.                                         */
++#define MAX_BLACK_LIST_FAILURES 4
++
+ /* Allocate a large block of size lb bytes.  The block is not cleared.  */
+ /* flags argument should be 0 or IGNORE_OFF_PAGE.  EXTRA_BYTES value    */
+ /* was already added to lb.                                             */
+@@ -41,6 +45,7 @@
+     word n_blocks;
+     ptr_t result;
+     GC_bool retry = FALSE;
++    int failures = 0;
+ 
+     GC_ASSERT(I_HOLD_LOCK());
+     lb = ROUNDUP_GRANULE_SIZE(lb);
+@@ -65,7 +70,13 @@
+         }
+ #   endif
+     while (0 == h && GC_collect_or_expand(n_blocks, flags != 0, retry)) {
++        /* Growing the heap may never add a run of pages that is long   */
++        /* enough and isn't black-listed: the black list is a hash      */
++        /* table, so its pattern repeats, and BL_LIMIT, computed as the */
++        /* last collection started, can be larger than its real gaps.   */
++        GC_ignore_black_list = ++failures >= MAX_BLACK_LIST_FAILURES;
+         h = GC_allochblk(lb, k, flags);
++        GC_ignore_black_list = FALSE;
+         retry = TRUE;
+     }
+     if (h == 0) {
