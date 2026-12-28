@@ -52,7 +52,8 @@ fi
 #
 # build/patches/bdwgc-foreign-state.patch lets a thread in a foreign call go
 # on running through a collection, rather than be stopped by a signal that
-# would interrupt a system call it is making.
+# would interrupt a system call it is making. build/patches/bdwgc-large-blocks.patch
+# stops an allocation from growing the heap for ever.
 #
 # The collector's headers define HAVE_CLOCK_GETTIME for glibc but not for musl.
 # Without it, a collection that stops other threads sleeps for 3 ms at a time
@@ -75,6 +76,7 @@ build_collector() {
     (
         cd "${build}"
         patch -p1 --quiet <"${root}/build/patches/bdwgc-foreign-state.patch"
+        patch -p1 --quiet <"${root}/build/patches/bdwgc-large-blocks.patch"
         CC="${musl_prefix}/bin/musl-gcc" CFLAGS="-O2 -fno-pie -DHAVE_CLOCK_GETTIME" LDFLAGS="-static -no-pie" ./configure \
             --prefix="${prefix}" \
             --disable-shared \

@@ -657,6 +657,24 @@ for link in static dynamic; do
         "0 0 EINTR 0 corrupt" "${status} $(cat foreign-call.out)"
 done
 
+# A large allocation finishes when every long enough run of pages has a
+# black-listed page. Without build/patches/bdwgc-large-blocks.patch the
+# collector expands the heap for ever.
+expect_status 0 "builds the false pointer test" \
+    cc -std=c11 -O2 -Wall -Wextra -Werror -fno-stack-protector -U_FORTIFY_SOURCE \
+    -I "${root}/libghul/include" -c "${libghul_tests}/false-pointers.c" -o false-pointers.o
+
+for link in static dynamic; do
+    linking=()
+    [ "${link}" = dynamic ] && linking=(--dynamic)
+
+    expect_status 0 "links the false pointer test (${link})" \
+        "${tool}" "${linking[@]}" "${libghul_tests}/support.ll" false-pointers.o -o "false-pointers-${link}"
+
+    expect_status 0 "a large block is allocated among black-listed pages (${link})" \
+        timeout 20 "./false-pointers-${link}"
+done
+
 # An object with the runtime in it, linked by each C compiler the machine has.
 for level in 0 2; do
     expect_status 0 "builds an object with the runtime in it (-O${level})" \
