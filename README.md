@@ -65,20 +65,22 @@ Many programs at once are no slower either: the ghūl compiler's llvm
 integration tests, 377 programs built and run 36 at a time on 24 processors,
 took the same wall time (49.3 s against 49.7 s) with either collector.
 
-The collector carries two patches. The first is
-`build/patches/bdwgc-foreign-state.patch`. A collection stops every other
-thread with a signal, and the signal interrupts a system call the thread is
-making, so a blocking call in C would fail with `EINTR`. With the patch, a
-collection leaves a thread that is in a call to foreign code running, and
-doesn't signal it. "Calls to foreign code" below describes how a program makes
-those calls.
+The collector is built from [a
+fork](https://github.com/ghul-lang/bdwgc/tree/ghul-8.2.12) of release 8.2.12
+with two changes.
 
-The second is `build/patches/bdwgc-large-blocks.patch`. A false pointer is a
-value that only looks like a pointer. The collector black-lists the free pages
-that false pointers point to, and expands the heap rather than put a large
-object on one. If every long enough run of pages has a black-listed page, the
-heap never stops expanding. With the patch, the collector uses black-listed
-pages after four attempts. The false pointer can then keep the object alive.
+The first is for calls to foreign code. A collection stops every other thread
+with a signal, and the signal interrupts a system call the thread is making, so
+a blocking call in C would fail with `EINTR`. With the change, a collection
+leaves a thread that is in a call to foreign code running, and doesn't signal
+it. "Calls to foreign code" below describes how a program makes those calls.
+
+The second is for large objects. A false pointer is a value that only looks
+like a pointer. The collector black-lists the free pages that false pointers
+point to, and expands the heap rather than put a large object on one. If every
+long enough run of pages has a black-listed page, the heap never stops
+expanding. With the change, the collector uses black-listed pages after four
+attempts. The false pointer can then keep the object alive.
 
 ## A program with its own collector
 

@@ -75,10 +75,12 @@ LIBTOMMATH_URL=https://github.com/libtom/libtommath/releases/download/v${LIBTOMM
 
 # The garbage collector libghul allocates from, built with marker threads
 # and shipped as libgc-parallel.a, against musl and against glibc for
-# --dynamic. The cell host builds its own, single-threaded.
-BDWGC_VERSION=8.2.12
-BDWGC_SHA256=42e5194ad06ab6ffb806c83eb99c03462b495d979cda782f3c72c08af833cd4e
-BDWGC_URL=https://github.com/ivmai/bdwgc/releases/download/v${BDWGC_VERSION}/gc-${BDWGC_VERSION}.tar.gz
+# --dynamic. The cell host builds its own, single-threaded. Pinned to a commit
+# on the ghul-8.2.12 branch of a fork: release 8.2.12, the build files its
+# release archive has, and one commit for each change made to the collector.
+BDWGC_COMMIT=7aba024a44b31ec0506f909bd8830791b117e8da
+BDWGC_SHA256=d1742a6d475341bac21963ab85d6ff3c5961ee06ca5441e2783a82eee8389e36
+BDWGC_URL=https://github.com/ghul-lang/bdwgc/archive/${BDWGC_COMMIT}.tar.gz
 
 # The stack walker's symbolizer: names each frame of a backtrace from the
 # executable's own symbol table, and gives its file and line where the

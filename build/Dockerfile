@@ -15,7 +15,6 @@ RUN apt-get update \
         make \
         xz-utils \
         ninja-build \
-        patch \
         libzstd-dev \
         zlib1g-dev \
         zstd \

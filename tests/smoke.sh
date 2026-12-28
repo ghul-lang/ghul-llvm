@@ -658,8 +658,8 @@ for link in static dynamic; do
 done
 
 # A large allocation finishes when every long enough run of pages has a
-# black-listed page. Without build/patches/bdwgc-large-blocks.patch the
-# collector expands the heap for ever.
+# black-listed page. Without the fork's change to GC_alloc_large
+# the collector expands the heap for ever.
 expect_status 0 "builds the false pointer test" \
     cc -std=c11 -O2 -Wall -Wextra -Werror -fno-stack-protector -U_FORTIFY_SOURCE \
     -I "${root}/libghul/include" -c "${libghul_tests}/false-pointers.c" -o false-pointers.o
