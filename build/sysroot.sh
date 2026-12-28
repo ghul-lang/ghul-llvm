@@ -50,17 +50,12 @@ fi
 # single-threaded build on any program measured, and faster on large heaps.
 # Without the Java and C++ support the library also offers.
 #
-# build/patches/bdwgc-foreign-state.patch lets a thread in a foreign call go
-# on running through a collection, rather than be stopped by a signal that
-# would interrupt a system call it is making. build/patches/bdwgc-large-blocks.patch
-# stops an allocation from growing the heap for ever.
-#
 # The collector's headers define HAVE_CLOCK_GETTIME for glibc but not for musl.
 # Without it, a collection that stops other threads sleeps for 3 ms at a time
 # until they have stopped, rather than waking as they do.
 archive="$(fetch "${BDWGC_URL}" "${BDWGC_SHA256}")"
-build="${work}/gc-${BDWGC_VERSION}"
-staging="${work}/gc-${BDWGC_VERSION}-install"
+build="${work}/bdwgc-${BDWGC_COMMIT}"
+staging="${build}-install"
 
 rm -rf "${build}" "${staging}" "${sysroot}"
 mkdir -p "${sysroot}"
@@ -75,8 +70,6 @@ build_collector() {
 
     (
         cd "${build}"
-        patch -p1 --quiet <"${root}/build/patches/bdwgc-foreign-state.patch"
-        patch -p1 --quiet <"${root}/build/patches/bdwgc-large-blocks.patch"
         CC="${musl_prefix}/bin/musl-gcc" CFLAGS="-O2 -fno-pie -DHAVE_CLOCK_GETTIME" LDFLAGS="-static -no-pie" ./configure \
             --prefix="${prefix}" \
             --disable-shared \

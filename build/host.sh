@@ -35,8 +35,6 @@ unpack "$(fetch "${BDWGC_URL}" "${BDWGC_SHA256}")" "${build}/gc"
 
 (
     cd "${build}/gc"
-    patch -p1 --quiet <"${root}/build/patches/bdwgc-foreign-state.patch"
-    patch -p1 --quiet <"${root}/build/patches/bdwgc-large-blocks.patch"
     CFLAGS="-O2 -fPIC" ./configure \
         --prefix="${prefix}" \
         --disable-shared \
